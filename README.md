@@ -17,7 +17,7 @@
 
 **If Cora is useful or interesting, a ⭐ helps others find it.** Feature ideas and bug reports go in [Issues](https://github.com/mkdsrt10/cora-ai-meeting-notes/issues).
 
-<img src="docs/images/cora-overview.png" alt="Cora: every call written up, even in Hinglish" width="820">
+<img src="docs/images/cora-hero.png" alt="Cora: every call written up, yours to own" width="860">
 
 </div>
 
@@ -40,11 +40,23 @@ capabilities with plugins, and let other AI tools query your meetings.
 | Meeting bot | Often joins the call | **None**: captures system audio + mic natively |
 | Extend it | Their roadmap | **Plugins**, MCP server, plain SQLite + Markdown on disk |
 | Acts on notes | Copy-paste | **Confirmed write-back** to Notion and Slack, nothing sent until you click |
-| Hinglish | Weak | **Tuned for it** (live captions and transcripts) |
+| Hinglish | Varies by product | **Tuned model, public weights**, live captions included |
 
 ## What it does
 
 <p align="center"><img src="docs/images/call-prompt.png" alt="Cora asks when it detects a Google Meet call" width="420"></p>
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/new-look-meeting.png" alt="A meeting page with overview, action items and decisions"><br><sub><b>Each meeting is one page:</b> overview, action items with owners, decisions, open questions.</sub></td>
+<td width="50%"><img src="docs/images/new-look-transcript.png" alt="Transcript with a named speaker on every line"><br><sub><b>Named speakers on every line</b>, in the language people actually spoke.</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/new-look-home.png" alt="Home: all meetings, filters and folders"><br><sub><b>Home:</b> every meeting, searchable, with folders and filters.</sub></td>
+<td width="50%"><img src="docs/images/new-look-command-menu.png" alt="Command menu opened with Cmd+K"><br><sub><b>⌘K</b> to search meetings or run anything.</sub></td>
+</tr>
+</table>
+<p align="center"><sub>Screenshots use a fictional demo workspace, not real meetings.</sub></p>
 
 - **Picks up the meeting.** Detects Zoom, Google Meet, Teams and Slack huddles, asks the moment you
   join, and stops when you leave. No meeting bot, no extra guest.
@@ -64,6 +76,37 @@ capabilities with plugins, and let other AI tools query your meetings.
 - **A workspace, not a file dump.** Sidebar, Home, ⌘K to search and run anything, each meeting as one
   page with Notes, Transcript and Action items, People and Memory. Light and dark themes.
 - **Export** any meeting to Markdown, with or without the transcript.
+
+## Built for India's multilingual developers
+
+Most AI note-takers are built English-first. Indian engineering teams don't talk that way: a standup
+is Hindi and English in the same sentence ("…aur agar hum rush karenge toh support tickets double ho
+jayenge"). That is where generic transcription and note extraction fall apart, so Cora treats it as a
+first-class case rather than an add-on.
+
+- **A Hinglish-tuned transcription model.** Fine-tuned Whisper large-v3-turbo, public on Hugging Face:
+  [`whisper-large-v3-turbo-hinglish`](https://huggingface.co/mayank-dubey-ai/whisper-large-v3-turbo-hinglish)
+  and its [MLX build](https://huggingface.co/mayank-dubey-ai/whisper-large-v3-turbo-hinglish-mlx) for
+  Apple Silicon (also [`tara-mlx`](https://huggingface.co/mayank-dubey-ai/tara-mlx)). Use it on your own
+  recordings or swap in your own checkpoint.
+- **Written the way people read it.** Romanized Hinglish by default (Devanagari from the model is
+  converted, original kept), with a `native` script option.
+- **Commitments in Hindi are caught.** Hindi drops the subject ("bhej dungi", "kar dunga"), so an
+  English "I will…" pattern recalled as few as 1 in 10 real commitments. Cora's extraction recognises
+  those verb forms ([`python/pipeline/notes.py`](python/pipeline/notes.py), details in
+  [docs/RESEARCH.md](docs/RESEARCH.md)).
+- **Live Hinglish captions on your Mac.** On our own Hinglish calls the Turbo Hinglish model caught
+  roughly 68–73% of the words in the full transcript while captioning live, against 17–24% for Apple's
+  on-device engine (16 GB+ Apple Silicon; about a second behind).
+- **Your calls stay on your machine by default**, which matters when the call is about a customer's
+  code or a client's data. Cloud transcription is an opt-in you choose.
+
+**How this compares with the industry, honestly.** We have not benchmarked individual commercial
+products, so we make no claim to beat any of them. The numbers above are self-reported, from our own
+recordings, and not an independent benchmark. What we can offer is the thing closed tools can't: the
+model, the pipeline and the evaluation tools are all open, so you can measure Cora on *your* audio with
+[`tools/asr_bench.py`](tools/asr_bench.py) ([how](docs/ASR_BENCHMARK.md)) and swap the model if another
+one wins.
 
 ## Plugins
 
@@ -106,17 +149,8 @@ Most of the work in Cora was not the model, it was the pipeline around it. Small
   A deterministic pre-filter fixed this ([`python/pipeline/notes.py`](python/pipeline/notes.py)).
 - **A long-lived process leaks GPU memory** until the Mac starts swapping.
 
-**Multilingual teams are a first-class case.** Hindi-English (Hinglish) is where those failures show up
-hardest, so that is where we tuned. Models are public on Hugging Face under
-[`mayank-dubey-ai`](https://huggingface.co/mayank-dubey-ai):
-[`whisper-large-v3-turbo-hinglish`](https://huggingface.co/mayank-dubey-ai/whisper-large-v3-turbo-hinglish),
-its [MLX build](https://huggingface.co/mayank-dubey-ai/whisper-large-v3-turbo-hinglish-mlx) for Apple
-Silicon, and [`tara-mlx`](https://huggingface.co/mayank-dubey-ai/tara-mlx). On our own Hinglish calls
-the Turbo Hinglish model caught roughly 68–73% of the words in the full transcript during live
-captioning, against 17–24% for Apple's on-device engine. These are self-reported numbers from one
-team's recordings, not an independent benchmark, and we have not shown it beating every model. To
-check it on your own audio, [`tools/asr_bench.py`](tools/asr_bench.py) compares models on a corrected
-meeting ([how](docs/ASR_BENCHMARK.md)).
+Hindi-English (Hinglish) is where these failures show up hardest, so that is where we tuned; see
+[Built for India's multilingual developers](#built-for-indias-multilingual-developers) for the models and numbers.
 
 ## Why this exists
 
