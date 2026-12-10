@@ -1,64 +1,109 @@
-# Cora AI Meeting Notes
+<div align="center">
 
-The AI memory of your work across meetings — a local-first macOS app that records, transcribes,
-identifies speakers, and structures notes so what was said and decided is never lost between
-calls, all on your own machine by default. No account, no API key required to get started, no
-audio leaves your Mac unless you explicitly turn on an optional cloud feature.
+# Cora
 
-## Why this exists
+**The open-source, extensible AI note-taker for your Mac. It listens to your meetings, helps you in real time, and organises your work behind the scenes.**
 
-Camera phones didn't turn everyone into a professional photographer, but they did move "taking a
-good photo" from something you needed a professional for into something a phone just does by
-default. The next stretch should do the same thing to sitting in a meeting with someone smart
-taking notes for you — and right now, that mostly means renting the intelligence, one recording at
-a time, from whichever cloud vendor is behind the app.
+[Install](#install) · [What it does](#what-it-does) · [Plugins](#plugins) · [Use it from any AI (MCP)](#use-your-meetings-from-any-ai-mcp) · [Contributing](#contributing)
 
-Cora is a bet on the other direction: that people should own that intelligence rather than rent it
-— their meetings, their transcripts, and the model reading them, running on hardware they already
-have, under their control. Local models keep getting better, and the point of building this
-in the open is to keep pushing until fully local isn't a compromise, just the obvious default —
-while still leaving the door open to a cloud model for anyone who wants the extra accuracy.
+[![Latest release](https://img.shields.io/github/v/release/mkdsrt10/cora-ai-meeting-notes?label=release)](https://github.com/mkdsrt10/cora-ai-meeting-notes/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![macOS 14+ · Apple Silicon](https://img.shields.io/badge/macOS-14%2B%20%C2%B7%20Apple%20Silicon-black)
 
-Tools like [Granola](https://www.granola.ai) got this kind of AI meeting memory genuinely right as
-a product, and that's real credit — it's what convinced me this was worth building on. But it's
-closed: you can't see how it decided who said what, can't add a capability it doesn't have, can't
-point it at your own fine-tuned model, can't take your data and build on top of it. Cora AI Meeting
-Notes is meant to be the open, local-first, **customizable** version of that idea — a memory
-system, a base for plugins, a thing you can actually own and extend rather than just subscribe to.
-If you build something on it, I'd genuinely like to know — see [Contributing](#contributing) and
-[License](#license).
+<img src="docs/images/cora-overview.png" alt="Cora: every call written up, even in Hinglish" width="820">
+
+</div>
+
+Cora is a **personalised harness for your working life**. It notices your calls, records them with
+no bot in the meeting, writes up who said what and what was decided, remembers the people and
+projects behind every conversation, and then hands the follow-ups to the tools you already use,
+only after you confirm.
+
+It is the open, local-first, customizable answer to closed AI note-takers like
+[Granola](https://www.granola.ai): you can read how it works, run it on a model you choose, add
+capabilities with plugins, and let other AI tools query your meetings.
+
+## Why Cora
+
+| | Typical AI note-taker | Cora |
+|---|---|---|
+| Source | Closed | **MIT, all of it** |
+| Where it runs | Vendor's cloud | **Your Mac by default** (MLX Whisper + a local LLM); cloud is an opt-in you pick |
+| Model | Whatever they choose | **Bring your own**: local, your fine-tuned Whisper, or your own cloud key |
+| Meeting bot | Often joins the call | **None**: captures system audio + mic natively |
+| Extend it | Their roadmap | **Plugins**, MCP server, plain SQLite + Markdown on disk |
+| Acts on notes | Copy-paste | **Confirmed write-back** to Notion and Slack, nothing sent until you click |
+| Hinglish | Weak | **Tuned for it** (live captions and transcripts) |
 
 ## What it does
 
-- **Records** meetings (system audio + mic) via a native Swift capture helper, with automatic
-  meeting detection (Zoom, Google Meet, Teams, Slack Huddles) so you don't have to remember to
-  hit record.
-- **Transcribes locally** using a fine-tuned MLX Whisper model on Apple Silicon — no cloud call.
-- **Identifies speakers** by correlating transcript timing with the macOS Accessibility API's view
-  of who's speaking in your meeting app, plus a growing local "who's this voice" people directory.
-- **Captures slides/screenshots** during a call and OCRs them locally with Apple's Vision
-  framework, so on-screen text ends up searchable alongside the transcript.
-- **Structures notes** (summary, decisions, action items) using a small local LLM
-  (Qwen3 4B by default, via MLX) — again, no cloud call for this by default.
-- **Remembers context**: each transcription is primed with the call's participants, the meeting
-  title, your own notes, text from snapped slides, terms from past meetings with the same people,
-  and a learned vocabulary, so names and jargon come out right.
-- **Exports** any meeting to Markdown (notes, optionally with the transcript) to share anywhere.
+- **Picks up the meeting.** Detects Zoom, Google Meet, Teams and Slack huddles, asks the moment you
+  join, and stops when you leave. No meeting bot, no extra guest.
+- **Real-time support.** Live captions during the call, plus a draft transcript and draft notes while
+  you are still talking. On-device captions run on this Mac, including Hinglish on 16 GB+ Apple Silicon.
+- **Knows who said what.** Reads the call's participant list through macOS Accessibility, matches it to
+  the transcript timing, and builds a local people directory over time.
+- **Fluent in Hinglish.** Hindi and English in one sentence, written the way it was spoken.
+- **Sees what's on screen.** Snap a slide or dashboard (⌘⇧S); Apple Vision OCR reads it on your Mac
+  and the numbers land in your notes next to what was said.
+- **Notes you can act on.** Summary, decisions and action items with owners, written by a local LLM
+  (Qwen3 4B by default).
+- **Remembers your world.** Each call is primed with its participants, title, your own notes, slide
+  text, past meetings with the same people and your vocabulary, so names and jargon come out right.
+- **Organises your work behind the scenes.** Action items are real records that survive reprocessing.
+  Cora proposes Notion Tasks and Slack messages for them; you review and confirm each one.
+- **A workspace, not a file dump.** Sidebar, Home, ⌘K to search and run anything, each meeting as one
+  page with Notes, Transcript and Action items, People and Memory. Light and dark themes.
+- **Export** any meeting to Markdown, with or without the transcript.
 
-Behind the app layer in this repo, there's an ongoing effort on the model and data side —
-fine-tuning the ASR model, curating training data from corrected transcripts, and evaluation
-tooling. `tools/` holds what's public so far (`curate_training_data.py`,
-`extract_whisper_dataset.py`, `convert_whisper_to_mlx.py`, `eval_asr.py`); the reasoning behind
-several of the pipeline's design choices — and where a local model still falls short of a cloud
-one — is written up in [docs/RESEARCH.md](docs/RESEARCH.md). More is coming as that work matures.
+## Plugins
+
+Cora's core (record → transcribe → identify speakers → write notes) is self-contained. Everything
+else is a plugin that core never imports directly, so a plugin can be switched off or deleted without
+touching the core.
+
+| Plugin | What it does | Status |
+|---|---|---|
+| `todo` | Action items as records, with a To-dos view | Shipped |
+| `notion` | Suggests a Task (or a link to an existing one) for each action item, assignee filled in; sync both ways | Shipped |
+| `slack` | Sends selected action items to Slack as one message | Shipped |
+| `coaching` | Meeting archetype, delivery metrics, practice loop | Early prototype, off by default, **calls Google Gemini** (see its README) |
+
+**The rule for every plugin that writes outside your Mac:** it produces a *Proposal*. Nothing leaves
+until you click Confirm. Connections (Notion, Slack tokens) are yours, stored in the macOS Keychain,
+and every write acts as you. Setup: [docs/NOTION_SETUP.md](docs/NOTION_SETUP.md). Design:
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/specs/plugin-harness-local-proof.md](docs/specs/plugin-harness-local-proof.md).
+A documented plugin SDK is next; until then the shipped plugins in [`plugins/`](plugins) are the reference.
+
+## Use your meetings from any AI (MCP)
+
+Cora ships a read-only [MCP](https://modelcontextprotocol.io) server (`python/mcp_server.py`, stdio) so
+Claude, Cursor or any MCP client can ask your meeting memory things like *"what did we agree in
+standup?"*. Tools include `cora_search_meetings`, `cora_get_transcript`, `cora_get_summary`,
+`cora_get_enhanced_notes`, `cora_list_people`, `cora_get_person`, `cora_get_live_transcript` and
+`cora_get_live_status`. It reads your local database; nothing is uploaded by Cora.
+
+## Why this exists
+
+Camera phones didn't make everyone a photographer; they made a good photo the default. Having someone
+smart take notes in every meeting should work the same way, but today it mostly means renting that
+intelligence from a cloud vendor, one recording at a time.
+
+Cora is a bet on the other direction: people should **own** that intelligence — their meetings, their
+transcripts and the model reading them, on hardware they already have. Local models keep improving,
+and building in the open is how we push until local isn't a compromise. The door stays open to a cloud
+model for anyone who wants the extra accuracy. If you build something on Cora, I'd love to hear about
+it. See [Contributing](#contributing).
+
+> **Honest about trade-offs.** On our own week of real calls, local notes are weaker than Gemini's
+> (fewer real action items, no owners) before the plugin harness adds context. The numbers and the
+> method are in [docs/RESEARCH.md](docs/RESEARCH.md). We would rather show you than hide it.
 
 ## Requirements
 
-- macOS 14+ on Apple Silicon (M1 or later) — the local ML stack (`mlx`, `mlx-whisper`, `mlx-lm`)
-  needs Metal and won't run on Intel Macs.
-- Xcode Command Line Tools (`xcode-select --install`) — builds the Swift capture helpers.
-- [Homebrew](https://brew.sh). The setup script installs `ffmpeg`, `node` and
-  [`uv`](https://docs.astral.sh/uv/) if they're missing.
+- macOS 14+ on Apple Silicon (M1 or later). The local ML stack (`mlx`, `mlx-whisper`, `mlx-lm`) needs Metal.
+- 16 GB+ recommended for fully local processing; on smaller Macs Cora recommends cloud processing, and
+  never sends anything to the cloud without your explicit choice.
 
 ## Install
 
@@ -66,10 +111,17 @@ one — is written up in [docs/RESEARCH.md](docs/RESEARCH.md). More is coming as
 curl -fsSL https://raw.githubusercontent.com/mkdsrt10/cora-ai-meeting-notes/production/scripts/install.sh | bash
 ```
 
-Downloads the latest release, verifies its checksum, and installs the app (Apple Silicon, macOS 14+).
-Cora is open source and **not notarized** (that needs a paid Apple Developer ID), which is why a browser-downloaded
-DMG shows a "can't verify" warning; the script avoids it. Details, the manual DMG route, and why:
-[docs/INSTALL.md](docs/INSTALL.md). Or build from source:
+Downloads the latest release, verifies its SHA-256, and installs the app. No account, no API key needed
+to start. Cora is open source and **not notarized** (that needs a paid Apple Developer ID), so a
+browser-downloaded DMG shows a "can't verify" warning; the script avoids it. Read the short script
+first if you like. Details and the manual DMG route: [docs/INSTALL.md](docs/INSTALL.md).
+
+Models are not bundled; first run downloads public ones from Hugging Face
+(`mlx-community/whisper-small-mlx`, `mlx-community/Qwen3-4B-Instruct-2507-4bit`). On first launch macOS
+asks for **Microphone**, **Screen Recording** (to capture the other side of the call; no video is
+recorded) and **Accessibility** (to read who is speaking).
+
+Or build from source:
 
 ## Quickstart (from source)
 
@@ -119,7 +171,7 @@ first run):
 | `local_whisper_models` | Your own checkpoints, in priority order: `[{"path": "~/my-whisper-mlx", "label": "..."}]` |
 | `transcription_vocabulary_hint` | A static base hint biasing Whisper's spelling, combined at runtime with a glossary from known people and past transcripts |
 | `silence_min_gap_seconds` / `silence_threshold_db` | Tuning for the dead-air detection that runs before local transcription |
-| `plugins.<name>.enabled` | Turn an installed plugin on/off without deleting it — see [Plugins](#plugins-experimental) |
+| `plugins.<name>.enabled` | Turn an installed plugin on/off without deleting it — see [Plugins](#plugins) |
 | `enterprise_lockdown` | `true` disables every outbound feature — see [Security](#security) |
 | `transcript_script` | `roman` (default): Romanized Hinglish — Devanagari from the ASR is converted (original kept as training data); `native`: leave as transcribed |
 | `local_tracing` | Local AI-call trace store for retraining and benchmarks — see [docs/TRACING.md](docs/TRACING.md) |
@@ -159,7 +211,7 @@ local trace store.
 - Voice reference clips used for local speaker recognition live in the data directory's `people/`
   folder — they never leave your machine.
 - Langfuse tracing is **off** unless you supply your own project keys and enable it.
-- An installed plugin can add its own network calls (see [Plugins](#plugins-experimental)) — none
+- An installed plugin can add its own network calls (see [Plugins](#plugins)) — none
   are enabled by default.
 
 ## Security
@@ -174,27 +226,14 @@ local trace store.
   `VOICECOACH_ENTERPRISE_LOCKDOWN=1` via MDM, which the app can't override) blocks tracing, cloud LLM
   and transcription providers, VM sync and data contribution; only localhost model endpoints remain.
 
-## Plugins (experimental)
 
-Cora's core (record → transcribe → diarize → summarize) is fully self-contained; `plugins/` is a
-mechanism for bolting on optional functionality without touching it. Core code never imports a
-plugin directly — it goes through `python/plugin_registry.py`, which returns `None` if the plugin
-is disabled or its directory doesn't exist, so deleting a plugin's folder is always a safe way to
-run without it.
+## Known limitations
 
-There's currently one plugin, `plugins/coaching/` (meeting-archetype classification, per-speaker
-scoring, delivery metrics, a goals/practice-queue habit loop). **It's an early, unfinished
-prototype** — expect rough edges and breaking changes — and it still calls Google Gemini's cloud
-API for scoring rather than running locally; see [plugins/coaching/README.md](plugins/coaching/README.md)
-for exactly what it sends. It's off by default (`config.json`'s `plugins.coaching.enabled`). More
-plugins, and a documented plugin interface, are planned.
-
-## Known limitations / in progress
-
-- Windows/Linux are not supported; this is a macOS-only project for now.
-- Live/streaming transcription during an active recording is not yet implemented — transcription
-  happens after you stop recording.
-- The plugin system itself is early — see [Plugins](#plugins-experimental).
+- macOS on Apple Silicon only. Windows and Linux are not supported yet.
+- On-device live captions are English-first; Hinglish live captions need a 16 GB+ Mac and the Whisper
+  Turbo Hinglish model.
+- Local notes quality trails a cloud model on action items and decisions; see [docs/RESEARCH.md](docs/RESEARCH.md).
+- The plugin SDK is not yet documented; the coaching plugin is an unfinished prototype.
 
 ## Contributing
 
