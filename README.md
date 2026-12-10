@@ -9,6 +9,13 @@
 [![Latest release](https://img.shields.io/github/v/release/mkdsrt10/cora-ai-meeting-notes?label=release)](https://github.com/mkdsrt10/cora-ai-meeting-notes/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![macOS 14+ · Apple Silicon](https://img.shields.io/badge/macOS-14%2B%20%C2%B7%20Apple%20Silicon-black)
+[![Stars](https://img.shields.io/github/stars/mkdsrt10/cora-ai-meeting-notes?style=flat&logo=github)](https://github.com/mkdsrt10/cora-ai-meeting-notes/stargazers)
+[![Forks](https://img.shields.io/github/forks/mkdsrt10/cora-ai-meeting-notes?style=flat)](https://github.com/mkdsrt10/cora-ai-meeting-notes/forks)
+[![Issues](https://img.shields.io/github/issues/mkdsrt10/cora-ai-meeting-notes)](https://github.com/mkdsrt10/cora-ai-meeting-notes/issues)
+[![Last commit](https://img.shields.io/github/last-commit/mkdsrt10/cora-ai-meeting-notes/main)](https://github.com/mkdsrt10/cora-ai-meeting-notes/commits/main)
+[![Models on Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20models-Hugging%20Face-yellow)](https://huggingface.co/mayank-dubey-ai)
+
+**If Cora is useful or interesting, a ⭐ helps others find it.** Feature ideas and bug reports go in [Issues](https://github.com/mkdsrt10/cora-ai-meeting-notes/issues).
 
 <img src="docs/images/cora-overview.png" alt="Cora: every call written up, even in Hinglish" width="820">
 
@@ -36,6 +43,8 @@ capabilities with plugins, and let other AI tools query your meetings.
 | Hinglish | Weak | **Tuned for it** (live captions and transcripts) |
 
 ## What it does
+
+<p align="center"><img src="docs/images/call-prompt.png" alt="Cora asks when it detects a Google Meet call" width="420"></p>
 
 - **Picks up the meeting.** Detects Zoom, Google Meet, Teams and Slack huddles, asks the moment you
   join, and stops when you leave. No meeting bot, no extra guest.
@@ -82,6 +91,32 @@ Claude, Cursor or any MCP client can ask your meeting memory things like *"what 
 standup?"*. Tools include `cora_search_meetings`, `cora_get_transcript`, `cora_get_summary`,
 `cora_get_enhanced_notes`, `cora_list_people`, `cora_get_person`, `cora_get_live_transcript` and
 `cora_get_live_status`. It reads your local database; nothing is uploaded by Cora.
+
+## Research: making small local models work on real meetings
+
+Most of the work in Cora was not the model, it was the pipeline around it. Small on-device models
+(4B and under) failed on real, multi-speaker, code-mixed calls for reasons ordinary benchmarks miss.
+[docs/RESEARCH.md](docs/RESEARCH.md) documents each failure, how it was diagnosed and the fix:
+
+- **Multi-track audio silently collapsed to mono** before the model ever heard it.
+- **Shallow Whisper decoders loop on silence**, and the standard temperature-fallback fix makes it
+  worse: it produces non-repeating nonsense that slips past Whisper's own repetition check.
+- **Action-item extraction misses commitments in pro-drop languages.** Hindi encodes the subject in the
+  verb ("bhej dungi"), so an English "I will…" pattern recalled as few as 1 in 10 real commitments.
+  A deterministic pre-filter fixed this ([`python/pipeline/notes.py`](python/pipeline/notes.py)).
+- **A long-lived process leaks GPU memory** until the Mac starts swapping.
+
+**Multilingual teams are a first-class case.** Hindi-English (Hinglish) is where those failures show up
+hardest, so that is where we tuned. Models are public on Hugging Face under
+[`mayank-dubey-ai`](https://huggingface.co/mayank-dubey-ai):
+[`whisper-large-v3-turbo-hinglish`](https://huggingface.co/mayank-dubey-ai/whisper-large-v3-turbo-hinglish),
+its [MLX build](https://huggingface.co/mayank-dubey-ai/whisper-large-v3-turbo-hinglish-mlx) for Apple
+Silicon, and [`tara-mlx`](https://huggingface.co/mayank-dubey-ai/tara-mlx). On our own Hinglish calls
+the Turbo Hinglish model caught roughly 68–73% of the words in the full transcript during live
+captioning, against 17–24% for Apple's on-device engine. These are self-reported numbers from one
+team's recordings, not an independent benchmark, and we have not shown it beating every model. To
+check it on your own audio, [`tools/asr_bench.py`](tools/asr_bench.py) compares models on a corrected
+meeting ([how](docs/ASR_BENCHMARK.md)).
 
 ## Why this exists
 
