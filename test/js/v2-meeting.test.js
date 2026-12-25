@@ -119,7 +119,7 @@ test('selection bar: Mark done and Copy from Cora, plugin selection actions open
   await p.click('[data-select-item="a2"]');
   const bar = p.$('#selectionBar');
   assert.equal(bar.hidden, false);
-  assert.deepEqual(bar.querySelectorAll('button').map(text), ['Mark done', 'Copy', 'Send to chat', '×']);
+  assert.deepEqual(bar.querySelectorAll('button').map(text), ['Mark done', 'Copy', 'Send to chat', '']);
   assert.equal(text(bar.querySelector('.n')), '2 selected');
   await p.click('[data-surface-action="send"]');
   const post = p.posts().find((c) => c.url === '/api/surfaces/action');
@@ -140,7 +140,7 @@ test('confirm panel draws every Proposal kind, task.comment and page.create incl
     p.context.__p = { key: `k-${kind}`, kind, title: `A ${kind}`, body_md: 'Decision: ship it', target: { title: 'Pricing v2', url: 'https://example.invalid/t' }, fields: [], sends: 'exactly this' };
     p.run('closeConfirmPanel(); openConfirmPanel(__p)');
     assert.equal(text(p.$('[data-confirm-proposal]')), verb, kind);
-    assert.match(text(p.$('[data-sends]')), /🔒 exactly this/);
+    assert.match(text(p.$('[data-sends]')), /exactly this/);
     assert.match(text(p.$('[data-proposal-body]')), /Decision: ship it/);
     const hasTarget = !!p.$('[data-target-card]');
     assert.equal(hasTarget, ['task.link', 'task.update', 'task.comment'].includes(kind), kind);
@@ -151,7 +151,7 @@ test('⋯ menu lists Cora commands and plugin recording.menu actions; Hide plugi
   const p = await meeting();
   await p.click('#meetingMenu');
   const labels = p.$$('.menu button').map(text);
-  for (const l of ['Rename', 'Export notes (.md)', 'Export notes + transcript (.md)', 'Re-summarize…', 'Add to this meeting (record more)', 'Open folder in Finder', 'Participants', 'Speaker timeline', 'Processing history', 'Hide plugins for this meeting']) assert.ok(labels.includes(l), l);
+  for (const l of ['Rename', 'Export notes (.md)', 'Export notes + transcript (.md)', 'Re-summarize…', 'Continue recording (add to this meeting)', 'Open folder in Finder', 'Participants', 'Speaker timeline', 'Processing history', 'Hide plugins for this meeting']) assert.ok(labels.includes(l), l);
   assert.ok(labels.some((l) => /Suggest again/.test(l)));
   await p.click('[data-meeting-cmd="plugins"]');
   assert.deepEqual(p.posts().find((c) => c.url === '/api/recording/plugins-excluded').body, { id: 'r1', excluded: true });
@@ -193,6 +193,14 @@ test('your notes sit inside Notes and save what you type; Participants link to P
   assert.deepEqual(p.posts().find((c) => c.url === '/api/recording/participant').body, { id: 'r1', raw_name: 'Alex R', action: 'map', person_id: 'p1' });
 });
 
+test('Export has its own button, once the meeting is processed', async () => {
+  const p = await meeting();
+  await p.click('[data-open-menu="export"]');
+  assert.deepEqual(p.$$('.menu [data-meeting-cmd]').map((b) => b.dataset.meetingCmd), ['export', 'export-transcript', 'copy-notes']);
+  const busy = await meeting({ record: { ...REC, analysis_stage: 'processing' } });
+  assert.ok(!busy.$('[data-open-menu="export"]') && busy.$('#meetingMenu'));
+});
+
 test('notices, key phrases and earlier versions, as in the classic look', async () => {
   const record = { ...REC, needs_speaker_confirmation: true, speaker_profiles: [{ speaker_id: 'S1', label: { name: 'Speaker 1' }, turns: 4 }, { speaker_id: 'S2', turns: 2 }],
     suggested_self_speaker_id: 'S2', cloud_offer: 'slow', key_phrases: [{ term: 'Team tier' }], versions: ['20261118T120000'] };
@@ -204,7 +212,7 @@ test('notices, key phrases and earlier versions, as in the classic look', async 
   await p.click('[data-dismiss-cloud]');
   assert.ok(p.posts().some((c) => c.url === '/api/recording/cloud-offer/dismiss'));
   assert.ok(!p.$('#addPhrase'), 'key phrases are not in the header');
-  await p.click('[data-open-menu]');
+  await p.click('#meetingMenu');
   await p.click('[data-meeting-cmd="key-phrases"]');
   assert.match(text(p.$('#keyPhrases')), /Team tier/);
   await p.input('#addPhrase', 'Pricing v2');
@@ -279,4 +287,36 @@ test('a meeting still processing sends neither', async () => {
   const p = await meeting({ record: { ...REC, analysis_stage: 'processing' } });
   assert.deepEqual(events(p, 'notes_viewed'), []);
   assert.deepEqual(events(p, 'action_items_counted'), []);
+});
+
+test('Continue recording: a button on a finished meeting, not while anything records or before it has a transcript', async () => {
+  const started = [];
+  const app = (state) => (ctx) => { ctx.electronAPI = { startRecording: async (...a) => { started.push(a); return { ok: true }; }, getRecordingState: async () => state, onRecordingStateChange() {} }; };
+  const p = await meeting({}, app('idle'));
+  assert.equal(text(p.$('#topActions [data-meeting-cmd="continue"]')), 'Continue recording');
+  await p.click('#topActions [data-meeting-cmd="continue"]');
+  assert.equal(JSON.stringify(started), '[["r1"]]');
+  assert.ok(!(await meeting({}, app('recording'))).$('[data-meeting-cmd="continue"]'), 'something else is recording');
+  for (const change of [{ analysis_stage: 'failed' }, { analysis_stage: 'needs_diarization' }, { analysis_stage: 'processing' }, { continuation_status: 'processing' }]) {
+    assert.ok(!(await meeting({ record: { ...REC, ...change } }, app('idle'))).$('[data-meeting-cmd="continue"]'), JSON.stringify(change));
+  }
+});
+
+test('while more is recorded the meeting has the controls; a failed addition can be tried again or put away', async () => {
+  const live = await meeting({ record: { ...REC, continuation_status: 'recording' } });
+  assert.match(text(live.$('#liveBar')), /Recording more for this meeting/);
+  assert.ok(live.$('#liveBar [data-rec="stop"]') && live.$('#notesBody'));
+  const p = await meeting({ record: { ...REC, continuation_failures: [{ id: 'c1', code: 'model_failed', message: 'The model stopped.' }, { id: 'c2', code: 'no_audio', message: 'No sound.' }] } });
+  assert.match(text(p.$('#tabBody')), /The recording you added could not be processed\. The model stopped\./);
+  assert.equal(p.$$('[data-retry]').map((b) => b.dataset.retry).join(), 'c1');
+  await p.click('[data-dismiss-addition]');
+  assert.deepEqual(p.posts().find((c) => c.url === '/api/recording/continuation-status').body, { id: 'r1', status: null, child_id: 'c2' });
+});
+
+test('the list is asked again at once until the server has caught up with a start or a stop', async () => {
+  const p = await meeting({ record: { ...REC, continuation_status: 'recording' } });
+  const waits = (state) => p.run(`(() => { const seen = []; const real = setTimeout; setTimeout = (fn, ms) => { seen.push(ms); return 0; }; store.recording = '${state}'; return refreshMeetings().then(() => { setTimeout = real; return seen.join(); }); })()`);
+  assert.equal(await waits('processing'), '1000', 'stopped, still marked as recording');
+  assert.equal(await waits('recording'), '20000', 'recording: nothing changes until it ends');
+  assert.equal(await waits('paused'), '20000');
 });

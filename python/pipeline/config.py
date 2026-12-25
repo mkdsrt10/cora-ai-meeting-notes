@@ -7,6 +7,7 @@ from typing import Any, Optional
 
 import db
 import paths
+from . import local_engine
 
 
 ROOT = paths.APP_ROOT
@@ -20,7 +21,7 @@ CONFIG_PATH = paths.CONFIG_PATH
 # public stock model — so a fresh OSS install has a working local model with
 # zero manual setup, rather than only working for whoever trained the
 # personal checkpoint.
-PUBLIC_WHISPER_FALLBACK = "mlx-community/whisper-small-mlx"
+PUBLIC_WHISPER_FALLBACK = local_engine.SPEECH_DEFAULT
 
 
 def _config() -> dict[str, Any]:
@@ -43,7 +44,7 @@ def _dir_has_weights(model_dir: Path) -> bool:
     recording failed with an opaque "[load_npz] ... not a zip file" error
     until the whole app was restarted onto a different choice.
     """
-    for pattern in ("weights.safetensors", "weights.npz", "*.safetensors"):
+    for pattern in ("weights.safetensors", "weights.npz", "*.safetensors", "*.gguf"):
         for f in model_dir.glob(pattern):
             if f.is_file() and f.stat().st_size > 0:
                 return True
@@ -87,9 +88,30 @@ def whisper_model_status() -> dict[str, Any]:
     return {"model_id": model_id, "ready": model_ready(model_id), "engine": "local", "lockdown": lockdown}
 
 
+def notes_model_here(model_id: str) -> bool:
+    """Whether a local notes model can write notes now. Only the user downloads one, in
+    Settings; the speech model is the only one Cora fetches by itself."""
+    if model_id == QUICK_NOTES:
+        return False
+    if local_engine.backend() == local_engine.CPU and not local_engine.llm_runs_here(model_id):
+        model_id = LOCAL_LLM_MODEL_DEFAULT
+    path = Path(model_id).expanduser()
+    return path.is_file() or model_ready(model_id)
+
+
+def resolve_llm_model() -> str:
+    """The local notes model: the saved choice when this Mac can run it, else the default
+    when it was downloaded earlier, else none (QUICK_NOTES)."""
+    chosen = str(db.get_setting("liquid_model", "") or "")
+    if chosen == QUICK_NOTES:
+        return chosen
+    if not (chosen and local_engine.llm_runs_here(chosen)):
+        chosen = LOCAL_LLM_MODEL_DEFAULT
+    return chosen if notes_model_here(chosen) else QUICK_NOTES
+
+
 def llm_model_status() -> dict[str, Any]:
-    model_id = db.get_setting("liquid_model", LOCAL_LLM_MODEL_DEFAULT)
-    return {"model_id": model_id, "ready": model_ready(model_id)}
+    return {"model_id": resolve_llm_model(), "ready": True}  # quick notes need nothing
 
 
 def local_whisper_models() -> list[dict[str, Any]]:
@@ -124,17 +146,26 @@ def resolve_whisper_model() -> str:
     # given; an explicit *local* choice whose weights have since gone
     # missing falls through instead of repeating the same failure forever.
     chosen = db.get_setting("whisper_model_choice")
-    if chosen:
+    if chosen and local_engine.speech_runs_here(str(chosen)):
         chosen_path = Path(str(chosen)).expanduser()
         if not chosen_path.is_dir() or _dir_has_weights(chosen_path):
             return chosen
         print(f"[Local MLX] Configured whisper_model_choice {chosen!r} has no weights; falling back.", flush=True)
     for model in local_whisper_models():
-        return str(model["path"])
-    return _config().get("whisper_model") or PUBLIC_WHISPER_FALLBACK
+        if local_engine.speech_runs_here(str(model["path"])):
+            return str(model["path"])
+    configured = _config().get("whisper_model")
+    if configured and local_engine.speech_runs_here(configured):
+        return configured
+    # Someone already on the earlier default keeps it: no surprise download on an update.
+    earlier = local_engine.MLX_WHISPER_FALLBACK
+    if local_engine.speech_runs_here(earlier) and model_ready(earlier) and not model_ready(PUBLIC_WHISPER_FALLBACK):
+        return earlier
+    return PUBLIC_WHISPER_FALLBACK
 
 
-LOCAL_LLM_MODEL_DEFAULT = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+QUICK_NOTES = "quick"  # no notes model: pipeline/quick_notes.py
+LOCAL_LLM_MODEL_DEFAULT = local_engine.LLM_DEFAULT[local_engine.backend()]
 
 
 BIN_OCR = paths.BIN_DIR / "mac-ocr"
@@ -155,6 +186,8 @@ def _cap_mlx_memory(memory_bytes: int = 6 * 1024**3) -> None:
     catchable Python exception (surfaced as a normal pipeline error)
     instead of exhausting system memory and taking the whole machine down.
     """
+    if local_engine.backend() != local_engine.MLX:
+        return
     try:
         import mlx.core as mx
         mx.set_cache_limit(1 * 1024**3)

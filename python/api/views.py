@@ -2,10 +2,12 @@
 from __future__ import annotations
 import datetime as dt
 import difflib
+import functools
 import json
 import re
 import shutil
 import sys
+import time
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -26,11 +28,11 @@ API_TOKEN_FILE = paths.API_TOKEN_FILE
 sys.path.insert(0, str(ROOT))
 import db  # noqa: E402
 from participants import clean_and_validate_participant  # noqa: E402
+import active_runs  # noqa: E402
 import credentials  # noqa: E402
 import plugin_host  # noqa: E402
 import recording_stage  # noqa: E402
 from diarization import (  # noqa: E402
-    LATEST_AUDIO_MODEL,
     speaker_profiles,
     timestamp_seconds,
 )
@@ -49,7 +51,20 @@ def live_transcript_payload(recording_id: str) -> list[dict[str, Any]]:
     return entries
 
 
+def snips_payload(recording_id: str) -> list[dict[str, Any]]:
+    """The Snips shown in the Notes tab, each with a servable picture."""
+    import snips
+    return [{**s, "image_url": f"/media-screenshot/{urllib.parse.quote(recording_id)}/{urllib.parse.quote(s['image'])}" if s["image"] else None}
+            for s in snips.load(recording_id)]
+
+
 def fuzzy_match_person(raw_name: str, people: list[dict[str, Any]]) -> dict[str, Any] | None:
+    at = _match_person(raw_name, tuple(person.get("name") or "" for person in people))
+    return None if at is None else people[at]
+
+
+@functools.lru_cache(maxsize=4096)   # the list asks for the same few names in every meeting
+def _match_person(raw_name: str, people: tuple[str, ...]) -> int | None:
     """Auto-link an AX-detected participant name to an existing Person, or
     None rather than a guess. A shared word is never enough: "Mayank Dubey"
     must not link to "Dilan Dubey", nor "Shashank Yadav" to "Neeraj Yadav".
@@ -65,10 +80,10 @@ def fuzzy_match_person(raw_name: str, people: list[dict[str, Any]]) -> dict[str,
     if not raw_tokens:
         return None
     raw_full = " ".join(raw_tokens)
-    first_name_hits: list[dict[str, Any]] = []
-    spelling_hits: list[dict[str, Any]] = []
-    for person in people:
-        tokens = (person.get("name") or "").lower().split()
+    first_name_hits: list[int] = []
+    spelling_hits: list[int] = []
+    for person, name in enumerate(people):
+        tokens = name.lower().split()
         if not tokens:
             continue
         full = " ".join(tokens)
@@ -214,8 +229,8 @@ def display_title(metadata: dict[str, Any], call_summary: dict[str, Any], speake
     if name and not RAW_ID_PATTERN.match(name) and not name.startswith("Recording ·") and not name.startswith("Call with "):
         return name
     summary_title = (call_summary or {}).get("title", "").strip()
-    if summary_title and len(summary_title) <= 70:
-        return summary_title
+    if summary_title:
+        return summary_title if len(summary_title) <= 70 else summary_title[:67].rsplit(" ", 1)[0].rstrip(" ,.") + "…"
     purpose = (call_summary or {}).get("purpose", "").strip()
     if purpose:
         return purpose if len(purpose) <= 70 else purpose[:67].rstrip() + "…"
@@ -238,6 +253,11 @@ def display_title(metadata: dict[str, Any], call_summary: dict[str, Any], speake
     return "Recording" + (f" · {when}" if when else "")
 
 
+def is_placeholder(row: dict[str, Any]) -> bool:
+    """No folder yet, or never one: still recording or processing, or its audio was unreadable."""
+    return row.get("status") in PENDING_TITLES or (row.get("status") == "failed" and not row.get("folder_path"))
+
+
 PENDING_TITLES = {"recording": "Recording in progress…", "processing": "Processing…", "paused": "Recording paused"}
 
 
@@ -250,6 +270,7 @@ def pending_recording_item(rec_data: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": rec_data["id"],
         "title": PENDING_TITLES.get(status, "Recording"),
+        **({"failure": meta["processing_failure"]} if status == "failed" and meta.get("processing_failure") else {}),
         "recorded_at": rec_data.get("recorded_at"),
         "status": status,
         "duration_seconds": 0,
@@ -292,11 +313,11 @@ def cloud_offer(metadata: dict) -> str | None:
     return None
 
 
-def recording_item(folder: Path | dict, detailed: bool = False, *,
-                   people: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def recording_item(folder: Path | dict, detailed: bool = False, *, people: list[dict[str, Any]] | None = None,
+                   matches: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     if isinstance(folder, dict):
         rec_data = folder
-        if rec_data.get("status") in PENDING_TITLES:
+        if is_placeholder(rec_data):
             return pending_recording_item(rec_data)
         folder = Path(rec_data["folder_path"])
         metadata = rec_data.get("metadata") or {}
@@ -324,7 +345,8 @@ def recording_item(folder: Path | dict, detailed: bool = False, *,
     timestamp = metadata.get("source_modified_at") or metadata.get("processed_at")
     profiles = speaker_profiles(diarization) if diarization else []
     
-    matches = db.get_speaker_matches(folder.name) if not isinstance(folder, dict) else []
+    if matches is None:
+        matches = db.get_speaker_matches(folder.name)
 
     for profile in profiles:
         match = next((m for m in matches if m["speaker_id"] == profile["speaker_id"]), None)
@@ -351,6 +373,10 @@ def recording_item(folder: Path | dict, detailed: bool = False, *,
     segments = diarization.get("segments", [])
     duration = max((timestamp_seconds(segment.get("end", "")) for segment in segments), default=0)
     stage = recording_stage.stage(rec_data)
+    if stage in ("needs_diarization", "failed") and active_runs.is_running(folder.name):
+        stage = "processing"  # archived already, and a run is on it (or next in line)
+    additions = metadata.get("continuation_failures") or {}
+    retrying = [child for child in additions if active_runs.is_running(child)]
     languages = [segment.get("language") for segment in segments if segment.get("language")]
     plugin_data = plugin_host.payloads(rec_data)
     arch_info = metadata.get("archetype") or {}
@@ -385,7 +411,8 @@ def recording_item(folder: Path | dict, detailed: bool = False, *,
         # more audio" / "processing N more minutes" on top of the real
         # content here, instead of either hiding it or wiping it back to a
         # bare placeholder the way the top-level `status` column would.
-        "continuation_status": metadata.get("continuation_status"),
+        "continuation_status": metadata.get("continuation_status") or ("processing" if retrying else None),
+        "continuation_failures": [{"id": child, **failure} for child, failure in additions.items() if child not in retrying],
         "continuation_started_at": metadata.get("continuation_started_at"),
         "continuation_child_id": metadata.get("continuation_child_id"),
         "turn_count": len(segments),
@@ -422,7 +449,7 @@ def recording_item(folder: Path | dict, detailed: bool = False, *,
             entry = speaker_labels.get("speakers", {}).get(segment.get("speaker_id"), {})
             transcript_segments.append({
                 **segment,
-                "speaker_name": entry.get("name") or segment.get("speaker_id"),
+                "speaker_name": entry.get("name") or segment.get("speaker_name") or segment.get("speaker_id"),
                 "speaker_role": entry.get("role", ""),
                 "speaker_organization": entry.get("organization", ""),
             })
@@ -481,6 +508,9 @@ def meeting_people(folder: Path, metadata: dict, profiles: list[dict[str, Any]],
 def all_recordings() -> list[dict[str, Any]]:
     rows = db.get_all_recordings()
     people = db.get_all_people()
+    matches: dict[str, list[dict[str, Any]]] = {}
+    for match in db.get_speaker_matches(None):   # once for the list, not once per meeting
+        matches.setdefault(match["recording_id"], []).append(match)
     items = []
     for row in rows:
         # A recording started via pause/resume (or the detail page's
@@ -494,13 +524,13 @@ def all_recordings() -> list[dict[str, Any]]:
         # up, just under the parent, once the merge completes.
         if (row.get("metadata") or {}).get("continues_recording_id"):
             continue
-        if row.get("status") in PENDING_TITLES:
+        if is_placeholder(row):
             items.append(recording_item(row))
             continue
         folder = Path(row["folder_path"])
         if not folder.is_dir():
             continue
-        item = recording_item(row, people=people)
+        item = recording_item(row, people=people, matches=matches.get(folder.name, []))
         # Keep meetings whose audio was deleted after processing
         # (retain_audio off) — the transcript and notes are what matter.
         # A failed one ("Processing failed") is always kept so it can be retried.
@@ -509,8 +539,16 @@ def all_recordings() -> list[dict[str, Any]]:
     return sorted(items, key=lambda x: _parse_recorded_at(x.get("recorded_at")), reverse=True)
 
 
+@functools.lru_cache(maxsize=3)
+def _folder_bytes(root: Path, minute: int) -> int:
+    """Thousands of files to look at for one number in Settings: once a minute is often enough."""
+    return file_size_tree(root)
+
+
 def dashboard_payload() -> dict[str, Any]:
     records = all_recordings()
+    minute = int(time.time() // 60)
+    recordings_bytes = _folder_bytes(RECORDINGS, minute)
     disk = shutil.disk_usage(paths.DATA_DIR)
     # get_public_status() shells out to the macOS Keychain (a few hundred ms
     # per call) — call it once and reuse, rather than once per field below.
@@ -523,16 +561,16 @@ def dashboard_payload() -> dict[str, Any]:
             # whole thing here would both misreport "archive size" as the
             # dev environment's footprint and take seconds. Only the actual
             # data directories count.
-            "archive_bytes": file_size_tree(RECORDINGS) + file_size_tree(INBOX) + file_size_tree(PEOPLE_DIR),
-            "recordings_bytes": file_size_tree(RECORDINGS),
+            "archive_bytes": recordings_bytes + _folder_bytes(INBOX, minute) + _folder_bytes(PEOPLE_DIR, minute),
+            "recordings_bytes": recordings_bytes,
             "disk_free_bytes": disk.free, "disk_total_bytes": disk.total,
             "estimated_days_at_four_hours": round(disk.free / (44.7 * 4 * 1_000_000), 1),
         },
         "recordings": records,
         "plugins": {p["id"]: {"enabled": True} for p in plugin_host.views()},
         "ai_engine": {
-            "available": credentials.is_available(),
-            "model": LATEST_AUDIO_MODEL,
+            "available": bool(cred_status.get("is_configured")),   # building a client to find out loads Google's whole library
+            "model": credentials.get_default_model(),
             "sends_original_audio": True,
             "speaker_diarization": True,
             "analysis_engine": "Google Vertex AI" if cred_status.get("provider") == "vertex" else "Google AI Studio",

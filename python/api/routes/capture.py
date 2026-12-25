@@ -3,7 +3,6 @@
 live feed. Capture itself is driven only from Electron."""
 from __future__ import annotations
 import datetime as dt
-from pathlib import Path
 
 from api.router import route
 import db
@@ -56,21 +55,17 @@ def post_api_recording_live_entry(req, path: str, body: dict) -> None:
     # "Snap Meeting Slide" screenshot is captured + OCR'd, so it
     # lands inline in the live chat-style feed at the moment it
     # was actually taken — not bolted on after the fact.
-    rec_id = str(body.get("id", ""))
-    if not db.get_recording(rec_id):
+    at = body.get("at_seconds")
+    rec_id, kind = str(body.get("id", "")), str(body.get("type", "screenshot"))
+    if kind == "screenshot":
+        import snips
+        snips.add(rec_id, at=float(at) if isinstance(at, (int, float)) else None,
+                  text=str(body.get("text") or "") or None, image=str(body.get("image_path") or "") or None)
+        return req.send_json({"ok": True})
+    if not db.get_recording(rec_id):   # who started speaking, from the tiles
         raise FileNotFoundError(rec_id)
-    db.add_live_transcript_entry(
-        rec_id,
-        entry_type=str(body.get("type", "screenshot")),
-        speaker_id=body.get("speaker_id"),
-        start_seconds=body.get("at_seconds"),
-        end_seconds=body.get("at_seconds"),
-        text=body.get("text"),
-        # Bare filename only — resolved to a servable URL later
-        # via live_transcript_payload(), against whichever of
-        # inbox/ or the archived folder currently has it.
-        image_path=Path(str(body.get("image_path", ""))).name or None,
-    )
+    db.add_live_transcript_entry(rec_id, entry_type=kind, speaker_id=body.get("speaker_id"),
+                                 start_seconds=at, end_seconds=at, text=body.get("text"))
     return req.send_json({"ok": True})
 
 
@@ -90,7 +85,37 @@ def get_api_live_settings(req, path: str, query: dict) -> None:
     if mode == "on_device_hinglish":
         refused = processing.live_hinglish_refusal()
         return req.send_json({"mode": mode, "refused": refused, "model": processing.LIVE_HINGLISH_MODEL})
+    if mode == "on_device_multilingual":
+        from pipeline import local_engine
+        return req.send_json({"mode": mode, "refused": processing.live_multilingual_refusal(), "model": local_engine.SPEECH_DEFAULT})
     return req.send_json({"mode": mode, "refused": refused})
+
+
+@route("GET", '/api/recording-bar')
+def get_api_recording_bar(req, path: str, query: dict) -> None:
+    """The recording bar's menu: speech engines and live captions to pick from."""
+    import processing
+    from pipeline import local_engine
+    return req.send_json({"speech": processing.speech_choices(), "live": processing.live_choices()["offered"],
+                          "live_mode": processing.preferences().get("live", "off"),
+                          "live_model": local_engine.SPEECH_DEFAULT, "live_refused": processing.live_multilingual_refusal()})
+
+
+@route("POST", '/api/recording-bar')
+def post_api_recording_bar(req, path: str, body: dict) -> None:
+    """Save one pick: {speech: id} for the transcript after stop, or {live: mode} for captions."""
+    import db
+    import policy
+    import processing
+    if "speech" in body:
+        return req.send_json({"ok": True, "preferences": processing.choose_speech(str(body["speech"]))})
+    selected = processing.validate(dict(processing.preferences(), live=str(body.get("live") or "off")))
+    try:
+        processing.check_live(selected["live"])
+    except policy.LockdownError as exc:
+        return req.send_json({"error": str(exc)}, 403)
+    db.set_setting("processing_preferences", selected)
+    return req.send_json({"ok": True, "preferences": selected})
 
 
 @route("GET", '/api/recording/live-transcript')

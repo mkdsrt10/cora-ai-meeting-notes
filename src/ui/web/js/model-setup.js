@@ -41,7 +41,7 @@ function renderModelSetupList(options, currentId){
   host.innerHTML = options.map(o => `
     <div class="model-select-card" data-model-id="${esc(o.id)}">
       <div class="model-select-info">
-        <h4>${esc(o.label)}${o.id === currentId ? ' <span class="muted">(current)</span>' : ''}</h4>
+        <h3>${esc(o.label)}${o.id === currentId ? ' <span class="muted">(current)</span>' : ''}</h3>
         <p>${esc(o.tradeoff || '')}</p>
       </div>
       <div class="model-setup-action"></div>
@@ -71,7 +71,7 @@ function renderModelAction(actionHost, option, { onReady } = {}){
   actionHost.querySelector('.model-setup-download').onclick = () => startModelDownload(option.id, actionHost, onReady);
 }
 
-async function startModelDownload(id, actionHost, onReady){
+async function startModelDownload(id, actionHost, onReady, onDone){
   actionHost.innerHTML = `
     <div style="display:flex; align-items:center; gap:8px">
       <div class="progress-track" style="width:110px"><i style="width:0%"></i></div>
@@ -84,10 +84,10 @@ async function startModelDownload(id, actionHost, onReady){
     toast(error.message, true);
     return;
   }
-  pollModelDownload(id, actionHost, onReady);
+  pollModelDownload(id, actionHost, onReady, onDone);
 }
 
-function pollModelDownload(id, actionHost, onReady){
+function pollModelDownload(id, actionHost, onReady, onDone){
   const tick = async () => {
     // The action host may have been replaced by a fresh render (modal
     // reopened, Settings model list refreshed) — stop polling in that case
@@ -104,6 +104,7 @@ function pollModelDownload(id, actionHost, onReady){
       if(label) label.textContent = pct != null ? `${pct}%` : fmtBytes(status.downloaded_bytes || 0);
       setTimeout(tick, 700);
     } else if(status.state === 'done'){
+      onDone?.();
       actionHost.innerHTML = '<button class="button small model-setup-use">Use this</button>';
       actionHost.querySelector('.model-setup-use').onclick = () => onReady?.();
       toast('Model downloaded — ready to use.');
@@ -113,6 +114,16 @@ function pollModelDownload(id, actionHost, onReady){
     }
   };
   tick();
+}
+
+// A notes model is optional and never downloads by itself: until it is here, Cora writes quick notes.
+function offerNotesModelDownload(options, select, slot){
+  const option = (options || []).find(o => o.id === select?.value);
+  if(!slot) return;
+  slot.innerHTML = '';
+  if(!option || option.already_downloaded) return;
+  slot.innerHTML = `<button class="button secondary small btn sm" type="button">Download${option.approx_size_gb ? ` ${option.approx_size_gb} GB` : ''}</button>`;
+  slot.firstElementChild.onclick = () => startModelDownload(option.id, slot, () => { slot.innerHTML = ''; }, () => { option.already_downloaded = true; });
 }
 
 async function selectWhisperModel(id, { closeModal = false } = {}){

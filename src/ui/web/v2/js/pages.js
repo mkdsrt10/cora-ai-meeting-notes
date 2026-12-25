@@ -27,7 +27,7 @@ definePage('suggested', { title: 'Suggested', render: renderSuggested });
 // ---- People and a Person (Accounts rows from person.accounts) ----
 async function renderPeople(host){
   const { people } = await api('/api/people');
-  host.innerHTML = `<div class="page"><h1 class="ptitle">People</h1><p class="sub">Everyone Cora has recognized across your meetings — matched by voice, editable any time.</p>
+  host.innerHTML = `<div class="page"><h1 class="ptitle">People</h1><p class="sub">Everyone Cora has recognized in your meetings.</p>
     <form class="card" id="addPerson"><h3>Add a person</h3><div class="filters"><input class="inp" name="name" placeholder="Name" aria-label="Name" required maxlength="200"><input class="inp" name="role" placeholder="Role (optional)" aria-label="Role"><input class="inp" name="organization" placeholder="Organization (optional)" aria-label="Organization"><button class="btn pri" type="submit">Add</button></div></form>
     <div id="peopleRows">${people.length ? people.map(p => `<button type="button" class="prow" data-go="person" data-id="${esc(p.id)}">${avatar(p.name)}<span><span class="t">${esc(p.name)}</span>${p.is_self ? ' <span class="tag">You</span>' : ''}<br><span class="muted">${esc([p.role, p.organization].filter(Boolean).join(' · ') || 'No role set')}</span></span><span class="muted">${plural(p.recordings_count || 0, 'meeting')}</span></button>`).join('')
       : '<div class="empty"><strong>No people yet.</strong>Add someone above, or confirm a speaker on a meeting.</div>'}</div></div>`;
@@ -163,9 +163,11 @@ addEventListener('click', async event => {
   }
   const done = t.closest('[data-item-done]');
   if(done){
+    if(done.dataset.busy) return;
+    done.dataset.busy = '1';
     const checked = done.getAttribute('aria-checked') === 'true';
     try{ await api(`/api/action-items/${encodeURIComponent(done.dataset.itemDone)}`, { method: 'POST', body: JSON.stringify({ done: !checked }) }); trackAction('tick_todo'); go('page', shell.params, { push: false }); }
-    catch(error){ toast(error.message, true); }
+    catch(error){ toast(error.message, true); delete done.dataset.busy; }
     return;
   }
   const bulk = t.closest('[data-page-bulk]');
@@ -178,7 +180,7 @@ addEventListener('click', async event => {
 addEventListener('input', event => { if(event.target.id === 'memorySearch') drawMemoryRows(); });
 addEventListener('keydown', async event => {
   const input = event.target.closest?.('[data-merge-term]');
-  if(!input || event.key !== 'Enter' || !input.value.trim()) return;
+  if(!input || composing(event) || event.key !== 'Enter' || !input.value.trim()) return;
   try{ await api('/api/memory/terms/merge', { method: 'POST', body: JSON.stringify({ primary: input.value.trim(), duplicate: input.dataset.mergeTerm }) }); toast(`Merged “${input.dataset.mergeTerm}” into “${input.value.trim()}”.`); go('memory', {}, { push: false }); }
   catch(error){ toast(error.message, true); }
 });

@@ -16,9 +16,10 @@ import paths
 from .audio import audio_stream_count
 from .common import _parse_ts, _write_progress, format_ts
 from .config import resolve_whisper_model
+from . import local_engine
 from .llm import UNTRUSTED, _last_llm_stats
 from .notes import _markdown_bullets
-from .speakers import write_mic_track_identity, _guess_remote_speakers, _load_continuation_segments, guess_speaker_from_tracks, load_accessibility_timeline, load_ax_participants, match_speaker_from_timeline, resolve_other_participant_name
+from .speakers import both_heard, both_track_levels, louder_side, read_tiles, roster_name, side_of, timeline_name, track_sides, voice_changes, write_mic_track_identity, _guess_remote_speakers, _load_continuation_segments, guess_speaker_from_tracks, load_ax_participants, attribute_speaker, resolve_other_participant_name
 from .transcriber import transcriber
 from . import romanize
 from .context import build_context
@@ -60,15 +61,9 @@ def log_resource_usage(recording_id: str, stage_timings: dict[str, float], audio
 
 
 def load_slides_ocr(folder: Path) -> list[dict[str, Any]]:
-    """Load slides/screenshots and their OCR text captured during meeting."""
-    path = folder / "slides_ocr.json"
-    if not path.exists():
-        return []
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else []
-    except Exception:
-        return []
+    """The Snips of one Recording with the text read from them (snips.py)."""
+    import snips
+    return snips.load(folder.name)
 
 
 _VERSIONED_OUTPUTS = (
@@ -198,32 +193,47 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
     # transcription_context.json for debugging and training.
     context = build_context(folder, title)
     prompt = context.prompt()
+    # Each audio part has its own tracks and tile timeline, on its own clock.
+    part_levels = [both_track_levels(pfile) for pfile in part_files]
+    part_sides = [track_sides(levels) for levels in part_levels]
+    part_tiles = [read_tiles(folder, pfile, idx + 1, part_levels[idx]) for idx, pfile in enumerate(part_files)]
     raw_segments = []
     total_audio_duration = 0.0
     total_speech_duration = 0.0
     current_time_offset = 0.0
     t0 = time.time()
     asr = transcriber(profile)
+    part_offsets = []
 
-    for idx, pfile in enumerate(part_files):
-        p_label = f" (Part {idx + 1}/{len(part_files)})" if len(part_files) > 1 else ""
-        _write_progress(folder, "transcribing", f"Transcribing audio{p_label}...", percent=15 + int(idx * 25 / len(part_files)))
-        def prompt_for(start: float, end: float, offset: float = current_time_offset) -> str:
-            chunk_prompt = context.prompt(start + offset, end + offset)
-            context.record(start + offset, end + offset, chunk_prompt)
-            return chunk_prompt
+    try:
+        for idx, pfile in enumerate(part_files):
+            p_label = f" (Part {idx + 1}/{len(part_files)})" if len(part_files) > 1 else ""
+            _write_progress(folder, "transcribing", f"Transcribing audio{p_label}...", percent=15 + int(idx * 25 / len(part_files)))
+            def prompt_for(start: float, end: float, offset: float = current_time_offset) -> str:
+                chunk_prompt = context.prompt(start + offset, end + offset)
+                context.record(start + offset, end + offset, chunk_prompt)
+                length = len(part_levels[idx][0]) / 10 if part_levels[idx] else 0  # levels are 0.1 s steps
+                if length:  # asked before each clip: the only sign of life in a long local transcription
+                    done = (idx + min(1.0, start / length)) / len(part_files)
+                    _write_progress(folder, "transcribing", f"Transcribing audio{p_label}...", percent=15 + int(done * 30))
+                return chunk_prompt
 
-        p_segs, p_dur, p_speech = asr.transcribe(pfile, prompt=prompt, keep_audio_in=(folder if idx == 0 else None),
-                                                 prompt_for=prompt_for, context=context, offset=current_time_offset)
-        for s in p_segs:
-            raw_segments.append({
-                **s,
-                "start": float(s.get("start", 0.0)) + current_time_offset,
-                "end": float(s.get("end", 0.0)) + current_time_offset,
-            })
-        current_time_offset += p_dur
-        total_audio_duration += p_dur
-        total_speech_duration += p_speech
+            p_segs, p_dur, p_speech = asr.transcribe(pfile, prompt=prompt, keep_audio_in=(folder if idx == 0 else None),
+                                                     prompt_for=prompt_for, context=context, offset=current_time_offset,
+                                                     cuts=voice_changes(part_tiles[idx][0], part_levels[idx]))
+            part_offsets.append(current_time_offset)
+            for s in p_segs:
+                raw_segments.append({
+                    **s,
+                    "part": idx,
+                    "start": float(s.get("start", 0.0)) + current_time_offset,
+                    "end": float(s.get("end", 0.0)) + current_time_offset,
+                })
+            current_time_offset += p_dur
+            total_audio_duration += p_dur
+            total_speech_duration += p_speech
+    finally:
+        local_engine.release_speech()
 
     audio_duration = total_audio_duration
     speech_duration = total_speech_duration
@@ -241,7 +251,6 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
     _write_progress(folder, "aligning_speakers", "Aligning speakers and audio tracks...", percent=45)
 
     # 2. Align speakers from Accessibility timeline
-    ax_timeline = load_accessibility_timeline(folder)
     ax_participants = load_ax_participants(folder / "participants.json")
     other_participant_name = resolve_other_participant_name(ax_participants)
     assigned_speakers = set()
@@ -259,30 +268,36 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
         if not text or text in {"!", ".", "?", "...", ",", "-", "!!", "!!!"} or re.fullmatch(r"[!?. ,\-_]+", text):
             continue
 
-        # Real name from Accessibility — Zoom appends ", active speaker" to
-        # a video tile's AXDescription while that person is talking (needs
-        # AXEnhancedUserInterface set on the app; verified live in
-        # SpeakerWatcher.swift). Falls back to comparing the mic vs.
-        # system-audio tracks (You / Participant — or the other person's
-        # real name, from the Accessibility-derived roster, when there's
-        # exactly one of them) for whatever moments AX doesn't catch, and
-        # only then to a single speaker rather than guessing (a round-
-        # robin-by-segment fallback used to mislabel a single voice as
-        # multiple people any time Whisper split on a pause).
-        track_guess = guess_speaker_from_tracks(audio_file, start_sec, end_sec)
-        if track_guess == "Participant" and other_participant_name:
-            track_guess = other_participant_name
-        self_default = db.get_setting("pending_self_name") or "You"
-        spk_name = match_speaker_from_timeline(start_sec, end_sec, ax_timeline) or track_guess or self_default
+        # Two witnesses: the tracks (you / someone else) and the call app's
+        # tiles (who). With neither, a single speaker rather than a guess: a
+        # round-robin fallback used to split one voice into several people.
+        part = seg.get("part", 0)
+        part_start, part_end = start_sec - part_offsets[part], end_sec - part_offsets[part]
+        tiles, everyone_seen = part_tiles[part]
+        track_guess = (side_of(part_sides[part], part_start, part_end) if part_sides[part]
+                       else guess_speaker_from_tracks(part_files[part], part_start, part_end) if metadata["audio_tracks"] != 1
+                       else None)
+        spk_name, spk_source = attribute_speaker(part_start, part_end, tiles, track_guess,
+                                                 other_participant_name if everyone_seen else None,
+                                                 both_heard(part_sides[part], part_start, part_end))
+        if not spk_name and part_sides[part]:   # never your full name: your other lines say "You"
+            spk_name = louder_side(part_levels[part], part_start, part_end)
+            spk_name = other_participant_name or spk_name if spk_name == "Participant" and everyone_seen else spk_name
+        # An import has one track: whose voice it is, only the user can say (recording_stage asks).
+        spk_name = spk_name or (db.get_setting("pending_self_name") or "You" if metadata["audio_tracks"] != 1 else "Participant")
+        if spk_source:
+            spk_name = roster_name(spk_name, ax_participants)
+        if spk_source:
+            marks["speaker_source"] = spk_source
 
         assigned_speakers.add(spk_name)
         aligned_segments.append({
             "speaker_id": spk_name,
             "speaker_name": spk_name,
             "start": format_ts(start_sec),
-            "end": format_ts(end_sec),
+            "end": format_ts(max(end_sec, int(start_sec) + 1)),   # whole seconds: a short line is not an empty one
             "text": text,
-            "language": "en",
+            "language": "hi" if romanize.DEVANAGARI.search(text) else "en",   # before it is written in Latin letters
             "emotion": "neutral",
             **marks,
         })
@@ -296,11 +311,22 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
         # (see pipeline/romanize.py) before names and notes are derived.
         if any(romanize.DEVANAGARI.search(s["text"]) for s in aligned_segments):
             _write_progress(folder, "romanizing", "Converting to Romanized Hinglish...", percent=46)
-            stats = romanize.romanize_segments(aligned_segments, generate=lambda prompt: model.complete(
+            # On an Intel CPU the model takes longer over this than over the call; the rules are instant.
+            by_rules = model.missing or model.local and local_engine.backend() == local_engine.CPU
+            stats = romanize.romanize_segments(aligned_segments, generate=None if by_rules else lambda prompt: model.complete(
                 prompt, system=UNTRUSTED, trace="romanize", template=romanize.INSTRUCTION, max_tokens=2000))
             print(f"[Local Pipeline] Romanization: {stats}", flush=True)
         # 2a-ii. Name remote turns the audio couldn't attribute.
-        _guess_remote_speakers(folder, aligned_segments, ax_participants, title, model)
+        if not model.missing:
+            _guess_remote_speakers(folder, aligned_segments, ax_participants, title, model)
+    import transcript_edit
+    kept, lost = transcript_edit.carry_over((db.get_recording_data(folder.name, "diarization") or {}).get("segments") or [], aligned_segments)
+    if kept or lost:
+        print(f"[Local Pipeline] Your corrections: {kept} kept, {lost} no longer fit the new transcript", flush=True)
+    if lost:
+        db.log_notification("Some of your transcript corrections could not be kept",
+                            f"{lost} corrected line{'s' if lost > 1 else ''} came out differently this time. The earlier transcript is kept in the "
+                            "meeting's versions folder.", "warning", folder.name)
     assigned_speakers = {s["speaker_name"] for s in aligned_segments if s["speaker_name"]}
 
     # 2b. If this recording is linked as a continuation of an earlier one,
@@ -319,6 +345,13 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
 
     # 3. Load slide OCR data
     slides_data = load_slides_ocr(folder)
+    if parent_segments:   # the notes below are for the whole meeting, so they see the first parts' Snips too
+        import snips
+        for snip in slides_data:
+            if snip["at"] is not None:
+                snip["at"] += time_offset
+                snip["timestamp"] = snips.clock(snip["at"])
+        slides_data = snips.load(metadata["continues_recording_id"]) + slides_data
 
     # 4. Generate enhanced notes: many narrow local-LLM calls, not one big
     # structured-JSON ask — see generate_enhanced_notes() for why.
@@ -463,6 +496,12 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
         merged_audio = parent_folder / f"audio_part{part_idx}.mov"
         shutil.copy2(audio_file, merged_audio)
         source_audio = [merged_audio]
+        # Reprocessing the parent needs this part's tiles and people too.
+        if (folder / timeline_name()).is_file():
+            shutil.copy2(folder / timeline_name(), parent_folder / timeline_name(part_idx))
+        people = list(dict.fromkeys(load_ax_participants(parent_folder / "participants.json") + ax_participants))
+        if people:
+            (parent_folder / "participants.json").write_text(json.dumps(people, ensure_ascii=False))
 
         child_screenshots = folder / "screenshots"
         parent_screenshots = parent_folder / "screenshots"
@@ -479,6 +518,14 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
         # it so the dashboard stops showing that banner now that it's done.
         parent_meta.pop("continuation_status", None)
         parent_meta.pop("continuation_started_at", None)
+        parent_meta.pop("continuation_child_id", None)
+        for child_id in (folder.name, (metadata or {}).get("live_recording_id")):   # an earlier try that failed
+            parent_meta.get("continuation_failures", {}).pop(child_id, None)
+        # Where this part's original files are, so deleting the meeting finds them.
+        for key, value in (("merged_live_ids", (metadata or {}).get("live_recording_id")),
+                           ("merged_sources", (metadata or {}).get("source_file"))):
+            if value:
+                parent_meta[key] = [*parent_meta.get(key, []), value]
         (parent_folder / "metadata.json").write_text(json.dumps(parent_meta, indent=2) + "\n")
 
         db.update_recording_data(parent_folder.name, "diarization", diarization_payload)

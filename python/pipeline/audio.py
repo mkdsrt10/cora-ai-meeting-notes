@@ -13,6 +13,17 @@ from typing import Optional
 from .config import _config
 
 
+@functools.lru_cache(maxsize=4)
+def aac_encoder(ffmpeg: str) -> str:
+    """Apple's AAC encoder where this ffmpeg has it: about 5x faster than
+    ffmpeg's own on Intel and closer to the source, with the same timing."""
+    try:
+        listed = subprocess.run([ffmpeg, "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return "aac"
+    return "aac_at" if " aac_at " in listed else "aac"
+
+
 def probe_duration(path: Path) -> float:
     """Duration in seconds. Raises CorruptedAudioError when ffprobe cannot
     read the file, MissingDependencyError when ffprobe is not installed."""
@@ -217,6 +228,34 @@ def track_mean_volume(audio_path: Path, track_index: int, start_sec: float, end_
         return -100.0
 
 
+# The call's track starts when its first sound arrives, up to a second after the
+# mic's. ffmpeg's filters forget that head start, so every reader puts it back
+# (as silence); without it the call looks earlier than it was and its echo later.
+ALIGN_TRACK = "aresample=async=1:first_pts=0"
+
+
+def track_levels(audio_path: Path, track_index: int, step: float = 0.1) -> list[float]:
+    """Loudness in dB of one audio track, one value per `step` seconds, decoded
+    in a single pass. [] if the track is missing or can't be read."""
+    import numpy as np
+
+    ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+    rate = 8000
+    size = int(rate * step)
+    block = 2 * size * 600   # a minute at a time: a whole call of 5 hours would be 290 MB, several times over
+    levels: list[float] = []
+    try:
+        with subprocess.Popen([ffmpeg, "-v", "error", "-i", str(audio_path), "-map", f"0:a:{track_index}", "-af", ALIGN_TRACK, "-ac", "1",
+                               "-ar", str(rate), "-f", "s16le", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+            while raw := proc.stdout.read(block):
+                samples = np.frombuffer(raw[:len(raw) // (2 * size) * 2 * size], dtype="<i2").reshape(-1, size)
+                rms = np.sqrt(np.mean((samples.astype(np.float32) / 32768) ** 2, axis=1))
+                levels.extend((20 * np.log10(np.maximum(rms, 1e-5))).tolist())
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return levels if proc.returncode == 0 else []
+
+
 def build_trimmed_audio(audio_path: Path, speech_segments: list[tuple[float, float]]) -> tuple[Path, list[tuple[float, float, float]]]:
     """Extract each speech stretch and concatenate them into one continuous
     16kHz mono WAV. Returns (trimmed_path, mapping), where mapping is a list
@@ -323,8 +362,8 @@ def ensure_mixed_audio(audio_path: Path) -> Path:
         # track that ended early (capture hiccup) used to truncate the whole
         # transcription mix — Whisper only heard the first seconds.
         filter_complex = (
-            "[0:a:0]highpass=f=120,afftdn=nr=20:nf=-45,apad[clean_mic];"
-            "[0:a:1]afftdn=nr=15:nf=-50,apad,asplit=2[sys_sc][sys_mix];"
+            f"[0:a:0]{ALIGN_TRACK},highpass=f=120,afftdn=nr=20:nf=-45,apad[clean_mic];"
+            f"[0:a:1]{ALIGN_TRACK},afftdn=nr=15:nf=-50,apad,asplit=2[sys_sc][sys_mix];"
             "[clean_mic][sys_sc]sidechaincompress=threshold=0.001:ratio=20:attack=1:release=80[ducked_mic];"
             "[ducked_mic][sys_mix]amix=inputs=2:duration=longest:dropout_transition=0,volume=1.4[a]"
         )

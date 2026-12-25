@@ -2,11 +2,11 @@
 
 Thanks for helping! Cora is a local-first macOS app, so every change should keep two promises:
 **meeting data stays on the user's Mac unless they explicitly opt in**, and **the app keeps working
-offline on Apple Silicon**.
+offline, on Apple Silicon and on Intel**.
 
 ## Getting set up
 
-You need macOS 14+ on Apple Silicon, the Xcode Command Line Tools and Homebrew.
+You need macOS 14+ (Apple Silicon or Intel, see [docs/INTEL.md](docs/INTEL.md)), the Xcode Command Line Tools and Homebrew.
 
 ```bash
 make setup   # locked Python + Node deps, Swift helpers, git hooks
@@ -20,7 +20,8 @@ To run a dev copy next to an everyday install, with throwaway data, see
 
 | Area | Where | Notes |
 |---|---|---|
-| Electron shell | `src/main.js`, `src/main/` | tray, windows, capture state machine; `security.js` gates IPC |
+| App code | `src/main.js`, `src/main/` | tray, windows, capture state machine; `security.js` gates IPC |
+| App shell | `src-tauri/` | Rust (Tauri): runs `src/main.js` unchanged; `js/` stands in for the Electron and Node parts it uses |
 | Dashboard UI | `src/ui/web/js/*.js` | classic scripts sharing one scope, loaded in `index.html` order |
 | Local API | `python/api/` | add endpoints in `routes/<area>.py` with `@route(...)` |
 | Pipeline | `python/pipeline/` | `runner.py` orchestrates audio → transcript → speakers → notes |

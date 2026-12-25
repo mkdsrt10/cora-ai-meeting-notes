@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Sequence
 
 import ai_trace
 from .audio import extract_clip
+from . import local_engine
 from .config import resolve_whisper_model
 
 
@@ -49,18 +50,21 @@ def transcribe_local_mlx(audio_path: Path, prompt: str = "") -> dict[str, Any]:
     explicit thresholds below just make the trigger conditions visible
     rather than relying on library defaults silently applying.
     """
-    import mlx_whisper
-
     model_id = resolve_whisper_model()
+    compact = local_engine.is_compact(model_id)  # transcribe.cpp; everything else is MLX Whisper
+    if not compact:
+        import mlx_whisper
     decode_params = dict(language="en", condition_on_previous_text=False, temperature=(0.0, 0.2, 0.4),
                          compression_ratio_threshold=2.4, logprob_threshold=-1.0, no_speech_threshold=0.5,
                          word_timestamps=False)
-    _preload_whisper(model_id)
+    if not compact:
+        _preload_whisper(model_id)
     audio_info = ai_trace.file_fingerprint(audio_path)
-    with ai_trace.span("transcription", "whisper.local_pipeline", provider="mlx", model=model_id,
+    with ai_trace.span("transcription", "whisper.local_pipeline", provider="transcribe_cpp" if compact else "mlx", model=model_id,
                        input={"audio": audio_info, "initial_prompt": prompt}, params=decode_params,
                        prompt_template=prompt) as trace:
-        result = _whisper_transcribe(mlx_whisper, audio_path, prompt, model_id)
+        result = (local_engine.transcribe_compact(audio_path, prompt_terms(prompt), model_id) if compact
+                  else _whisper_transcribe(mlx_whisper, audio_path, prompt, model_id))
         trace.set_output(_whisper_trace_output(result), audio_s=audio_info.get("duration_s"),
                          segments=len(result.get("segments", [])))
     for seg in result.get("segments", []):
@@ -69,6 +73,13 @@ def transcribe_local_mlx(audio_path: Path, prompt: str = "") -> dict[str, Any]:
     if "text" in result:
         result["text"] = collapse_repetition_loops(result["text"])
     return result
+
+
+def prompt_terms(prompt: str) -> list[str]:
+    """The names and terms in a Whisper prompt (context.MeetingContext.prompt),
+    for models that take a vocabulary list instead of a sentence."""
+    return [term.strip() for part in re.findall(r"(?:Attendees|Terms): (.*?)\.(?=\s|$)", prompt)
+            for term in part.split(",") if term.strip()]
 
 
 def _preload_whisper(model_id: str) -> None:
@@ -166,11 +177,16 @@ CHUNK_MAX_S = 25.0      # hard cap (Whisper's window is 30s)
 
 
 def plan_chunks(speech_segments: list[tuple[float, float]], target: float = CHUNK_TARGET_S,
-                max_len: float = CHUNK_MAX_S) -> list[tuple[float, float]]:
+                max_len: float = CHUNK_MAX_S, cuts: Sequence[float] = ()) -> list[tuple[float, float]]:
     """Group speech stretches (original timeline) into transcription chunks
-    that end at natural pauses. Stretches longer than max_len are split."""
+    that end at natural pauses. Stretches longer than max_len are split, and
+    no chunk runs across one of `cuts`, where another person starts speaking."""
     pieces: list[tuple[float, float]] = []
+    whole = []
     for start, end in speech_segments:
+        edges = [start, *(cut for cut in cuts if start < cut < end), end]
+        whole.extend(zip(edges, edges[1:]))
+    for start, end in whole:
         while end - start > max_len:
             pieces.append((start, start + max_len))
             start += max_len
@@ -178,7 +194,7 @@ def plan_chunks(speech_segments: list[tuple[float, float]], target: float = CHUN
             pieces.append((start, end))
     chunks: list[tuple[float, float]] = []
     for start, end in pieces:
-        if chunks and end - chunks[-1][0] <= target:
+        if chunks and end - chunks[-1][0] <= target and not any(chunks[-1][0] < cut <= start for cut in cuts):
             chunks[-1] = (chunks[-1][0], end)
         else:
             chunks.append((start, end))
@@ -190,9 +206,10 @@ def _transcribe_clip(clip: Path, prompt: str) -> dict[str, Any]:
 
 
 def _transcribe_chunks(audio_path: Path, speech_segments: list[tuple[float, float]], prompt: str,
-                       prompt_for: Optional[Callable[[float, float], str]] = None) -> list[dict[str, Any]]:
+                       prompt_for: Optional[Callable[[float, float], str]] = None,
+                       cuts: Sequence[float] = ()) -> list[dict[str, Any]]:
     segments: list[dict[str, Any]] = []
-    chunks = plan_chunks(speech_segments)
+    chunks = plan_chunks(speech_segments, cuts=cuts)
     for start, end in chunks:
         clip = extract_clip(audio_path, start, end)
         try:

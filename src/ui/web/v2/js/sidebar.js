@@ -11,9 +11,9 @@ function navButton({ go: page, icon, label, count, attrs = '' }){
 
 function renderCoreNav(){
   $('#navMain').innerHTML = [
-    navButton({ go: 'home', icon: '⌂', label: 'Home', attrs: 'data-folder=""' }),
-    store.suggested > 0 ? navButton({ go: 'suggested', icon: '✦', label: 'Suggested', count: store.suggested }) : '',
-    navButton({ go: 'people', icon: '◎', label: 'People' }),
+    navButton({ go: 'home', icon: glyph('home'), label: 'Home', attrs: 'data-folder=""' }),
+    store.suggested > 0 ? navButton({ go: 'suggested', icon: glyph('suggested'), label: 'Suggested', count: store.suggested }) : '',
+    navButton({ go: 'people', icon: glyph('people'), label: 'People' }),
   ].join('');
 }
 
@@ -34,7 +34,7 @@ function renderRecent(){
 
 function renderFolders(){
   $('#navFoldersWrap').hidden = false;
-  $('#navFolders').innerHTML = store.folders.map(f => `<div class="folder-row"><button class="nav" type="button" data-go="home" data-folder="${esc(f.id)}"><span class="ico" aria-hidden="true">▸</span><span class="lbl">${esc(f.name)}</span></button><button class="ib folder-del" type="button" data-remove-folder="${esc(f.id)}" aria-label="Delete folder ${esc(f.name)}" title="Delete folder">×</button></div>`).join('')
+  $('#navFolders').innerHTML = store.folders.map(f => `<div class="folder-row"><button class="nav" type="button" data-go="home" data-folder="${esc(f.id)}"><span class="ico" aria-hidden="true">${glyph('folder')}</span><span class="lbl">${esc(f.name)}</span></button><button class="ib folder-del" type="button" data-remove-folder="${esc(f.id)}" aria-label="Delete folder ${esc(f.name)}" title="Delete folder">${glyph('close')}</button></div>`).join('')
     || '<p class="muted side-hint">No folders yet.</p>';
 }
 
@@ -43,12 +43,14 @@ function renderSideRecording(){
   const state = store.recording;
   if(state === 'recording' || state === 'paused'){
     const live = liveMeeting();
-    host.innerHTML = `<div class="side-rec"><div class="live">${state === 'recording' ? '<i aria-hidden="true"></i> Recording' : '⏸ Paused'} <span class="muted" data-rec-timer>${esc(recordingElapsed())}</span></div>
+    const html = `<div class="side-rec"><div class="live">${state === 'recording' ? '<i aria-hidden="true"></i> Recording' : '<i class="held" aria-hidden="true"></i> Paused'} <span class="muted" data-rec-timer></span></div>
       <div class="rec-actions">${live ? `<button class="btn sm" type="button" data-go="meeting" data-id="${esc(live.id)}">Open</button>` : ''}
       ${state === 'recording' ? '<button class="btn sm" type="button" data-rec="pause">Pause</button>' : '<button class="btn sm" type="button" data-rec="resume">Resume</button>'}
       <button class="btn sm danger" type="button" data-rec="stop">Stop</button></div></div>`;
+    setHtml(host, html);
+    const timer = host.querySelector('[data-rec-timer]'); if(timer) timer.textContent = recordingElapsed();
   }else{
-    host.innerHTML = `<button class="nav new-note" type="button" data-rec="start" title="Start recording and take notes (⌘N)"><span class="ico" aria-hidden="true">●</span><span class="lbl">${state === 'processing' ? 'New note (saving the last one…)' : 'New note'}</span></button>`;
+    setHtml(host, `<button class="nav new-note" type="button" data-rec="start" title="Start recording and take notes (⌘N)"><span class="ico" aria-hidden="true"><i class="rec-dot"></i></span><span class="lbl">${state === 'processing' ? 'New note (saving the last one…)' : 'New note'}</span><kbd>⌘N</kbd></button>`);
   }
 }
 
@@ -79,7 +81,7 @@ async function addFolder(){
       catch(error){ toast(error.message, true); }
     }
   };
-  input.addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); finish(true); } else if(e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); finish(false); } });
+  input.addEventListener('keydown', e => { if(composing(e)) return; if(e.key === 'Enter'){ e.preventDefault(); finish(true); } else if(e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); finish(false); } });
   input.addEventListener('blur', () => finish(true));
 }
 
@@ -90,7 +92,11 @@ addEventListener('click', async event => {
   const rm = t.closest('[data-remove-folder]');
   if(rm){
     if(!confirm('Delete this folder? Its meetings stay, just unfiled.')) return;
-    try{ await api('/api/folders/delete', { method: 'POST', body: JSON.stringify({ id: rm.dataset.removeFolder }) }); await refreshFolders(); }
+    try{ await api('/api/folders/delete', { method: 'POST', body: JSON.stringify({ id: rm.dataset.removeFolder }) });
+      const viewing = homeFilters.folder === rm.dataset.removeFolder;
+      if(viewing) homeFilters.folder = '';
+      await refreshFolders();
+      if(viewing && shell.page === 'home') go('home', { folder: '' }); }
     catch(error){ toast(error.message, true); }
     return;
   }

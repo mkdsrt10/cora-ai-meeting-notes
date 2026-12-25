@@ -84,11 +84,20 @@ function createMainLog({ logsDir, now = () => new Date(), fs = realFs, retention
     if (proc && proc.on) proc.on('exit', flush);
     for (const level of ['log', 'warn', 'error']) {
       const orig = con[level].bind(con);
-      con[level] = (...args) => { write(level, args); orig(...args); };
+      con[level] = (...args) => {
+        write(level, args);
+        try { orig(...args); } catch { /* ignore EIO/EPIPE */ }
+      };
     }
   }
 
   return { write, prune, attach, flush };
 }
 
-module.exports = { createMainLog, redact };
+// A line of the local service's output worth keeping: what failed and where.
+// Exception messages are left out (they can quote a meeting), except a crash at
+// startup, which has a bare `File "…", line N` trace.
+const isServiceFailure = (line) => /^\[[\w -]+\].*\b(failed|error|not (stored|recorded))\b/i.test(line)
+  || /^Traceback |^\s+File ".*", line \d+/.test(line);
+
+module.exports = { isServiceFailure, createMainLog, redact };

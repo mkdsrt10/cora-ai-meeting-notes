@@ -2,6 +2,8 @@ const { app, BrowserWindow, Tray, Menu, Notification, session, systemPreferences
 const path = require('path');
 const { spawn, execFile } = require('child_process');
 const fs = require('fs');
+// The service and the helpers end when this process does, even if it crashes. Before ./main/*, which copy the environment.
+process.env.CORA_APP_PID = String(process.pid);
 const {
   APP_NAME, ROOT_DIR, DATA_DIR, INBOX_DIR, LOGS_DIR, CAPTURE_BIN, MIC_WATCH_BIN, SPEAKER_WATCH_BIN,
   MAC_OCR_BIN, PYTHON_SCRIPT, PIPELINE_SCRIPT, ICON_PATH, PYTHON_BIN,
@@ -10,26 +12,31 @@ const {
   DASHBOARD_PORT, DASHBOARD_URL, API_TOKEN, PYTHON_ENV, postJson, fetchJson, fetchSetting, verifyOwnServer,
 } = require('./main/api-client');
 const { handleTrusted, installNavigationGuards } = require('./main/security');
+const { createPermissionRequests } = require('./main/permissions');
 const { createDetector } = require('./meeting-detector');
 const { createCallDetection } = require('./main/call-detection');
 const { createDetectHint } = require('./main/detect-hint');
 const { createCaptureHelperFactory, listAudioDevices, startMicWatch } = require('./recording/capture-helper');
 const { createRecordingSession } = require('./recording/session');
 const { createLiveTranscriptFiles, liveCloudWillRun } = require('./recording/live-transcript');
+const { recordingBarMenu, liveNotice } = require('./main/recording-bar');
 const { createProcessingQueue, shouldDeferProcessing } = require('./recording/processing-queue');
 const { createResourceSampler } = require('./main/app-resources');
 const { createBackendApi, createArchiveStep } = require('./recording/backend');
 const { buildInfoEnv } = require('./build-info');
 const os = require('os');
-const { createMainLog } = require('./main-log');
+const readline = require('readline');
+const { createMainLog, isServiceFailure } = require('./main-log');
 const { createExportFile } = require('./main/export-file');
 const { createMenuBar } = require('./main/menu-bar');
+const { leftRecordings } = require('./main/left-recordings');
 const { resolveShellUrl } = require('./main/shell-page');
 
 // Mirror main-process console output to a local daily log (never uploaded).
 const mainLog = createMainLog({ logsDir: LOGS_DIR });
 mainLog.prune();
 mainLog.attach(console);
+const { createSnipper } = require('./recording/snips');
 const { appStartedPayload, lockdownEnabled, permissionSnapshot, screenshotTakenPayload } = require('./main/usage');
 const { createUpdater } = require('./updater');
 const { createInstaller, bundlePathFromExe } = require('./main/update-install');
@@ -147,6 +154,10 @@ const recording = createRecordingSession({
         if (!lastLiveSettings || lastLiveSettings.refused) return { blocked: `hinglish_${(lastLiveSettings && lastLiveSettings.refused) || 'unavailable'}` };
         return { engine: 'whisper', command: [PYTHON_BIN, path.join(ROOT_DIR, 'python', 'live_whisper.py'), '--model', lastLiveSettings.model], env: SERVER_ENV };
       }
+      if (mode === 'on_device_multilingual') {
+        if (!lastLiveSettings || lastLiveSettings.refused) return { blocked: `multilingual_${(lastLiveSettings && lastLiveSettings.refused) || 'unavailable'}` };
+        return { engine: 'transcribe_cpp', command: [PYTHON_BIN, path.join(ROOT_DIR, 'python', 'live_compact.py'), '--both-tracks', '--model', lastLiveSettings.model], env: SERVER_ENV };
+      }
       if (mode !== 'cloud_vertex') return null;
       if (lastLiveSettings && lastLiveSettings.refused) return { blocked: `cloud_${lastLiveSettings.refused}` };
       return { engine: 'cloud', command: [PYTHON_BIN, path.join(ROOT_DIR, 'python', 'live_cloud.py')], env: SERVER_ENV };
@@ -241,6 +252,7 @@ const updaterStore = {
 const updater = createUpdater({
   currentVersion: app.getVersion(),
   checkUrl: UPDATE_CHECK_URL,
+  arch: app.runningUnderARM64Translation ? 'arm64' : process.arch,
   fetch: (...args) => globalThis.fetch(...args),
   clock,
   isBusy: updateBusyReason,
@@ -304,6 +316,16 @@ function announceUpdate(s) {
 
 installNavigationGuards();
 
+const FLOATER_WIDTH = 540;
+const FLOATER_COMPACT_WIDTH = 176;
+let floaterHiddenFor = null;   // the recording start the user hid the bar for
+
+function showFloater(visible) {
+  floaterHiddenFor = visible ? null : recording.state().rootId || recording.state().recordingId;
+  publishState();
+  if (!visible) notify({ title: 'Cora is still recording', body: 'Show the bar again from the Cora icon in the menu bar.', icon: ICON_PATH }, {});
+}
+
 function createFloaterWindow() {
   if (floaterWindow && !floaterWindow.isDestroyed()) return floaterWindow;
 
@@ -312,7 +334,7 @@ function createFloaterWindow() {
   const currentDisplay = screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay();
   const bounds = currentDisplay.bounds;
 
-  const floaterWidth = 470;
+  const floaterWidth = FLOATER_WIDTH;
   const floaterHeight = 46;
   const x = Math.round(bounds.x + (bounds.width - floaterWidth) / 2);
   const y = bounds.y + 32;
@@ -344,6 +366,9 @@ function createFloaterWindow() {
   floaterWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
 
   floaterWindow.loadFile(path.join(__dirname, 'ui', 'floater.html'));
+
+  // It exists only during a recording: catch it up once its page is there.
+  floaterWindow.webContents.once('did-finish-load', () => sendFloaterState());
 
   floaterWindow.on('closed', () => {
     floaterWindow = null;
@@ -403,7 +428,7 @@ function showCallPrompt(call) {
 }
 
 function hideCallPrompt() {
-  if (callPromptWindow && !callPromptWindow.isDestroyed()) callPromptWindow.hide();
+  if (callPromptWindow && !callPromptWindow.isDestroyed()) callPromptWindow.destroy();
 }
 
 // Every OS notification Cora shows is also persisted server-side (table:
@@ -441,8 +466,24 @@ const menuBar = createMenuBar({
     set: (key, value) => postJson('/api/settings', { key, value }),
   },
   notify: (opts) => notify({ ...opts, icon: ICON_PATH }),
+  rest: restMainWindow,
+  restAfterMs: Number(process.env.CORA_REST_AFTER_MS) || undefined,
   log: (msg) => console.log(`[Cora menu bar] ${msg}`),
 });
+
+// Hidden for a while: give its memory back, unless something typed would be lost.
+// Opening Cora again makes a new window on the page that was open.
+let restedPage = '';
+async function restMainWindow(win) {
+  try {
+    const [busy, page] = await win.webContents.executeJavaScript(`[
+      hasUnsavedTyping() || Boolean(document.querySelector('.timeline-turn.editing')) || [...document.querySelectorAll('audio')].some((a) => !a.paused),
+      typeof shell === 'object' && shell.page ? new URLSearchParams({ page: shell.page, ...shell.params }).toString() : '']`);
+    if (busy || win.isDestroyed() || win.isVisible()) return;
+    restedPage = page;
+    win.destroy();
+  } catch (err) { console.warn('[Cora window] kept:', err && err.message); }
+}
 
 // Show the main window (and the Dock icon), creating it if it is gone.
 function openMainWindow() {
@@ -458,6 +499,17 @@ function rendererState(s = recording.state()) {
   if (s.phase === 'recording' || s.phase === 'paused') return s.phase;
   if (s.finishing.length || processingQueue.busy()) return 'processing';
   return 'idle';
+}
+
+// All of it each time, so the bar can never show "Muted" for a recording that
+// is capturing the mic, or miss what happened while its page was loading.
+function sendFloaterState() {
+  if (!floaterWindow || floaterWindow.isDestroyed()) return;
+  const s = recording.state();
+  floaterWindow.webContents.send('recording-state', rendererState(s));
+  floaterWindow.webContents.send('recording-info', { id: s.recordingId, started_at: s.startedAt, recorded_ms: s.recordedMs });
+  floaterWindow.webContents.send('mic-mute-state', s.muted);
+  floaterWindow.webContents.send('mic-device', s.micDevice);
 }
 
 let publishedState = null;
@@ -484,18 +536,13 @@ function publishState() {
       createFloaterWindow();
     }
     if (floaterWindow && !floaterWindow.isDestroyed()) {
-      if (!floaterWindow.isVisible()) {
-        floaterWindow.showInactive();
-      }
-      if (changed) floaterWindow.webContents.send('recording-state', state);
-      floaterWindow.webContents.send('recording-info', { id: s.recordingId, started_at: s.startedAt });
-      // Every state change carries mute, so the floater can never show
-      // "Muted" for a recording that is capturing the mic.
-      floaterWindow.webContents.send('mic-mute-state', s.muted);
-      floaterWindow.webContents.send('mic-device', s.micDevice);
+      if (floaterHiddenFor) floaterWindow.hide();
+      else if (!floaterWindow.isVisible()) floaterWindow.showInactive();
+      sendFloaterState();
     }
-  } else if (floaterWindow && !floaterWindow.isDestroyed() && floaterWindow.isVisible()) {
-    floaterWindow.hide();
+  } else {
+    floaterHiddenFor = null;   // hidden for one recording only
+    if (floaterWindow && !floaterWindow.isDestroyed()) floaterWindow.destroy();   // a hidden page still costs memory
   }
 
   if (tray) updateTrayMenu();
@@ -523,11 +570,16 @@ recording.on('state', (s) => {
 });
 
 recording.on('stopped', ({ recordingId, reason, warning }) => {
+  callDetection.onRecordingStopped();
   if (warning) {
     notify({ title: 'Cora', body: warning, icon: ICON_PATH }, { level: 'error', recordingId });
   } else if (reason !== 'quit') {
     notify({ title: 'Cora', body: 'Meeting ended. Processing your meeting…' }, { recordingId });
   }
+});
+
+recording.on('warning', ({ recordingId, message }) => {
+  notify({ title: 'Cora', body: message, icon: ICON_PATH }, { level: 'warning', recordingId });
 });
 
 // The opened Microphone is not the chosen one at start, or it changed
@@ -556,12 +608,16 @@ handleTrusted('get-live-status', () => recording.state().live);
 recording.on('level', (levels) => {
   // Disposable, moment-to-moment UI state — straight to the renderer over
   // IPC, never through the DB or an HTTP round trip.
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('audio-level', levels);
-  }
-  if (floaterWindow && !floaterWindow.isDestroyed() && floaterWindow.isVisible()) {
-    floaterWindow.webContents.send('audio-level', levels);
-  }
+  // A window can go away between the check and the send; a meter update must
+  // never take the recording down with it.
+  try {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed() && mainWindow.isVisible()) {
+      mainWindow.webContents.send('audio-level', levels);
+    }
+    if (floaterWindow && !floaterWindow.isDestroyed() && !floaterWindow.webContents.isDestroyed() && floaterWindow.isVisible()) {
+      floaterWindow.webContents.send('audio-level', levels);
+    }
+  } catch { /* the window closed mid-send */ }
 });
 
 processingQueue.on('job', (job) => {
@@ -584,6 +640,23 @@ processingQueue.on('job', (job) => {
   }
   publishState();
 });
+
+// At start, before anything can be recorded.
+async function resumeLeftRecordings() {
+  try {
+    const { ids: cutOff = [], pending = [] } = JSON.parse(await fetchJson('/api/recordings/unfinished'));
+    const ids = leftRecordings(pending, (id) => fs.existsSync(path.join(INBOX_DIR, `${id}.mov`)));
+    if (ids.length) console.log(`[Cora queue] ${ids.length} recording(s) left from last time; processing them`);
+    for (const id of ids) {
+      await backendApi.setStatus(id, 'processing').catch(() => {});
+      processingQueue.enqueue(id);
+    }
+    if (cutOff.length) console.log(`[Cora queue] ${cutOff.length} recording(s) cut off while processing; starting again`);
+    for (const id of cutOff) processingQueue.enqueue(id, { archived: true });
+  } catch (err) {
+    console.error('[Cora queue] could not look for recordings left from last time:', err && err.message);
+  }
+}
 
 function onCaptureStarted(s) {
   refreshSelfName();
@@ -625,18 +698,53 @@ handleTrusted('update-now', () => updater.update());
 
 handleTrusted('update-later', () => updater.snooze());
 
-function permissionStatus() {
-  return {
-    microphone: systemPreferences.getMediaAccessStatus('microphone'),
-    screen: systemPreferences.getMediaAccessStatus('screen'),
-    // Electron has no getMediaAccessStatus-style enum for Accessibility; the
-    // trusted-client check is the closest equivalent (true/false, not a status enum).
-    accessibility: systemPreferences.isTrustedAccessibilityClient(false) ? 'granted' : 'not-determined',
-  };
+// Screen and Accessibility come from a helper: this process keeps the Screen
+// Recording answer it got at launch, so a grant would only show after a restart.
+function permissionStatus(...ask) {
+  return new Promise((resolve) => {
+    execFile(SPEAKER_WATCH_BIN, ['--permissions', ...ask], { timeout: 10000 }, (err, stdout) => {
+      let now = null;
+      try { now = JSON.parse(stdout); } catch { /* helper missing: ask this process */ }
+      const screen = now ? now.screen : systemPreferences.getMediaAccessStatus('screen') === 'granted';
+      const accessibility = now ? now.accessibility : systemPreferences.isTrustedAccessibilityClient(false);
+      resolve({
+        microphone: systemPreferences.getMediaAccessStatus('microphone'),
+        screen: screen ? 'granted' : 'not-determined',
+        accessibility: accessibility ? 'granted' : 'not-determined',
+      });
+    });
+  });
+}
+const permissionRequests = createPermissionRequests({
+  status: () => permissionStatus(),
+  ask: {
+    microphone: () => systemPreferences.askForMediaAccess('microphone'),
+    screen: () => permissionStatus('--ask-screen'),
+    accessibility: () => permissionStatus('--ask-accessibility'),
+  },
+  store: updaterStore, // the small JSON file in userData
+  version: app.getVersion(),
+  wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  log: (msg) => console.warn(`[Cora permissions] ${msg}`),
+});
+// After setup: whatever is still missing (a new permission, a reset by macOS).
+// Setup itself asks from its permissions step.
+async function askForMissingPermissions() {
+  try {
+    if (JSON.parse(await fetchJson('/api/onboarding/status')).complete) await permissionRequests.run();
+  } catch (err) {
+    console.warn('[Cora permissions] not asked:', err && err.message);
+  }
 }
 handleTrusted('get-permission-status', () => permissionStatus());
 
+handleTrusted('request-permissions', () => permissionRequests.run());
+
 handleTrusted('request-microphone-access', () => systemPreferences.askForMediaAccess('microphone'));
+
+handleTrusted('open-microphone-settings', () => {
+  shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone');
+});
 
 handleTrusted('open-screen-recording-settings', () => {
   shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
@@ -666,10 +774,9 @@ handleTrusted('start-recording', (_event, continuesRecordingId = null, startedFr
 handleTrusted('snap-screenshot', () => {
   const { recordingId } = recording.state();
   if (recordingId) {
-    takeMeetingScreenshot(recordingId);
-    return true;
+    return takeMeetingScreenshot(recordingId);
   }
-  return false;
+  return 'cancelled';
 });
 
 handleTrusted('open-main-window', () => openMainWindow());
@@ -680,12 +787,61 @@ handleTrusted('set-open-at-login', (_event, enabled) => menuBar.setOpenAtLogin(e
 
 handleTrusted('append-note', (_event, text) => recording.appendNote(text));
 
-handleTrusted('expand-floater', (_event, height) => {
+handleTrusted('expand-floater', (_event, height, compact) => {
   if (floaterWindow && !floaterWindow.isDestroyed()) {
-    const [w] = floaterWindow.getSize();
+    const w = compact === true ? FLOATER_COMPACT_WIDTH : FLOATER_WIDTH;
     const h = Math.round(Number(height));
     if (!Number.isFinite(h)) return;
     floaterWindow.setSize(w, Math.min(Math.max(h, 40), 800));
+  }
+});
+
+// The recording bar's menu and CC button (src/main/recording-bar.js).
+const tellFloater = (message) => {
+  if (floaterWindow && !floaterWindow.isDestroyed()) floaterWindow.webContents.send('floater-message', message);
+};
+async function setLiveCaptions(mode, bar) {
+  await postJson('/api/recording-bar', { live: mode });
+  const downloading = mode === 'on_device_multilingual' && bar.live_refused === 'model_missing';
+  if (downloading) {
+    await postJson('/api/models/download', { id: bar.live_model });
+    startCaptionsWhenReady();
+    return liveNotice(mode, { downloading });
+  }
+  return liveNotice(mode, { started: mode === 'off' ? 'off' : await recording.startCaptions() });
+}
+// The caption model is downloading: start captions in this recording once it is there.
+let captionWait = null;
+function startCaptionsWhenReady() {
+  clearInterval(captionWait);
+  const giveUp = Date.now() + 30 * 60000;
+  const { rootId, recordingId } = recording.state();
+  const key = rootId || recordingId;
+  captionWait = setInterval(async () => {
+    const now = recording.state();
+    if (Date.now() > giveUp || !key || (now.rootId || now.recordingId) !== key) { clearInterval(captionWait); return; }
+    if (now.phase === 'recording' && ['running', 'off'].includes(await recording.startCaptions())) clearInterval(captionWait);
+  }, 3000);
+}
+handleTrusted('floater-menu', async (_event, compact) => {
+  const bar = await fetchJson('/api/recording-bar').then(JSON.parse).catch(() => null);
+  if (!floaterWindow || floaterWindow.isDestroyed()) return;
+  const say = (work) => work.then(tellFloater, (err) => tellFloater(err && err.message ? err.message : 'That could not be saved'));
+  Menu.buildFromTemplate(recordingBarMenu(bar, {
+    speech: (id) => say(postJson('/api/recording-bar', { speech: id }).then(() => 'Used when you stop')),
+    live: (mode) => say(setLiveCaptions(mode, bar)),
+    connect: () => openMainWindow(),
+    shrink: () => floaterWindow && !floaterWindow.isDestroyed() && floaterWindow.webContents.send('floater-shrink'),
+    hide: () => showFloater(false),
+  }, { compact: compact === true })).popup({ window: floaterWindow });
+});
+handleTrusted('floater-captions', async () => {
+  try {
+    const bar = JSON.parse(await fetchJson('/api/recording-bar'));
+    const mode = bar.live_mode !== 'off' && bar.live.includes(bar.live_mode) ? bar.live_mode : (bar.live.includes('on_device_multilingual') ? 'on_device_multilingual' : 'on_device');
+    return { message: await setLiveCaptions(mode, bar) };
+  } catch (err) {
+    return { message: (err && err.message) || 'Captions could not be turned on' };
   }
 });
 
@@ -693,60 +849,20 @@ handleTrusted('toggle-mute-mic', (_event, muteState) => (
   recording.setMuted(muteState !== undefined ? Boolean(muteState) : !recording.state().muted)
 ));
 
-// A single, user-driven screenshot — the same interactive drag-to-select
-// UI as Cmd+Shift+4 (screencapture -i). Only triggered by the tray's
-// "Snap Meeting Slide" item — never automatically, never on a timer.
-function takeMeetingScreenshot(recId, targetDir) {
-  if (!recId) return;
-  const dir = targetDir || path.join(INBOX_DIR, `${recId}_screenshots`);
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-
-  const tsLabel = new Date().toISOString().replace(/[:.]/g, '-');
-  const imgPath = path.join(dir, `slide_${tsLabel}.png`);
-  const txtPath = path.join(dir, `slide_${tsLabel}.txt`);
-
-  execFile('/usr/sbin/screencapture', ['-i', '-C', imgPath], (err) => {
-    // screencapture exits non-zero (with no file written) if the user
-    // presses Escape instead of dragging a selection — that's a normal
-    // cancel, not an error worth logging.
-    const snapped = !err && fs.existsSync(imgPath);
-    const reportSnap = (ocrText) => {
-      let files = [];
-      try { files = fs.readdirSync(dir); } catch {}
-      recordUsage('screenshot_taken', screenshotTakenPayload(recId, files, ocrText));
-    };
-    if (snapped && !fs.existsSync(MAC_OCR_BIN)) reportSnap('');
-    if (snapped && fs.existsSync(MAC_OCR_BIN)) {
-      execFile(MAC_OCR_BIN, [imgPath], (ocrErr, stdout) => {
-        const ocrText = (!ocrErr && stdout) ? stdout.trim() : '';
-        reportSnap(ocrText);
-        if (ocrText) {
-          fs.writeFileSync(txtPath, ocrText, 'utf-8');
-          console.log(`[Cora Slide OCR] Captured ${imgPath} (${ocrText.split(/\s+/).length} words)`);
-        }
-        // Drop it into the live chat-style feed at the moment it was taken,
-        // so it appears interleaved with speech turns rather than only
-        // living in a separate screenshots folder.
-        const { startedAt } = recording.state();
-        const atSeconds = startedAt ? (Date.now() - startedAt) / 1000 : null;
-        postJson('/api/recording/live-entry', {
-          id: recId,
-          type: 'screenshot',
-          at_seconds: atSeconds,
-          image_path: path.basename(imgPath),
-          text: ocrText || null,
-        }).catch((postErr) => {
-          console.error('Failed to add screenshot to live feed:', postErr.message);
-        });
-      });
-    }
-  });
-}
+// A Snip: the part of the screen the user picks, as with Cmd+Shift+4. Never automatic.
+const takeSnip = createSnipper({
+  fs, execFile, inbox: INBOX_DIR, ocr: MAC_OCR_BIN,
+  post: (body) => postJson('/api/recording/live-entry', body),
+  taken: (recId, files, text) => recordUsage('screenshot_taken', screenshotTakenPayload(recId, files, text)),
+});
+const takeMeetingScreenshot = (recId) => takeSnip(recId, recording.state().elapsedMs / 1000);
 
 function loadShellPage(win) {
   const onboardingComplete = async () => Boolean(JSON.parse(await fetchJson('/api/onboarding/status')).complete);
   resolveShellUrl(DASHBOARD_URL, fetchSetting, onboardingComplete).then((url) => {
-    if (win && !win.isDestroyed()) win.loadURL(url);
+    const page = restedPage;
+    restedPage = '';
+    if (win && !win.isDestroyed()) win.loadURL(page && url.endsWith('/v2/') ? `${url}#${page}` : url);
   });
 }
 
@@ -754,8 +870,13 @@ function createWindow({ show = true } = {}) {
   mainWindow = new BrowserWindow({
     width: 1080,
     height: 850,
+    minWidth: 720,
+    minHeight: 480,
     title: APP_NAME,
     icon: ICON_PATH,
+    // The pages draw their own top strip (html.desk): no separate title bar.
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 16, y: 17 },
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -822,19 +943,22 @@ function updateTrayMenu() {
   if (capturing) {
     template.push(
       {
-        label: '📸 Snap Meeting Slide (OCR)',
+        label: 'Snip Part of the Screen',
         click: () => {
           if (recordingId) {
-            takeMeetingScreenshot(recordingId);
-            notify({
-              title: 'Cora',
-              body: 'Captured meeting slide with local Apple Vision OCR.',
-              icon: ICON_PATH
-            }, { recordingId });
+            takeMeetingScreenshot(recordingId).then((result) => {
+              if (result === 'saved') notify({ title: 'Cora', body: 'Snip added to the meeting notes.', icon: ICON_PATH }, { recordingId });
+            }, (err) => console.error('Snip failed:', err.message));
           }
         }
       }
     );
+  }
+
+  if ((capturing || paused) && floaterHiddenFor) {
+    template.push({ label: 'Show Recording Bar', click: () => showFloater(true) });
+  } else if (capturing || paused) {
+    template.push({ label: 'Hide Recording Bar', click: () => showFloater(false) });
   }
 
   const update = updater.state();
@@ -892,6 +1016,7 @@ const callDetection = createCallDetection({
   stopRecording: (reason) => recording.stop(reason),
   track: recordUsage,
   isCapturing,
+  isPaused: () => recording.state().phase === 'paused',
   prompt: { show: showCallPrompt, hide: hideCallPrompt },
   onFallback: detectHint.onFallback,
   onCallLive: (live) => {
@@ -902,6 +1027,9 @@ const callDetection = createCallDetection({
 });
 
 handleTrusted('call-prompt-action', (_event, action) => callDetection.promptAction(action));
+
+// No window is the normal state in the menu bar; only Quit Cora quits.
+app.on('window-all-closed', () => {});
 
 app.whenReady().then(async () => {
   refreshMicDevices();
@@ -922,6 +1050,10 @@ app.whenReady().then(async () => {
   pythonProcess = spawn(PYTHON_BIN, [PYTHON_SCRIPT, '--port', String(DASHBOARD_PORT)], { env: SERVER_ENV });
   pythonProcess.stdout.pipe(process.stdout);
   pythonProcess.stderr.pipe(process.stderr);
+  // An app opened from the Dock has nowhere to print: keep the service's failures in Cora's log.
+  for (const out of [pythonProcess.stdout, pythonProcess.stderr]) {
+    readline.createInterface({ input: out }).on('line', (line) => { if (isServiceFailure(line)) console.error('[service]', line.slice(0, 400)); });
+  }
 
   // The UI needs no browser permissions (mic/screen access is handled
   // natively by the capture binaries) beyond writing to the clipboard.
@@ -941,8 +1073,9 @@ app.whenReady().then(async () => {
   refreshSelfName();
   recordAppStarted().catch((err) => console.warn('[Cora usage] app_started not recorded:', err && err.message));
 
-  createWindow({ show: !startHidden });
-  createFloaterWindow();
+  await resumeLeftRecordings();
+  if (!startHidden) createWindow();   // else the first time Cora is opened
+  if (!startHidden) askForMissingPermissions();
   menuBar.ensureLoginItemDefault();
 
   const { nativeImage } = require('electron');
@@ -970,12 +1103,14 @@ app.whenReady().then(async () => {
       console.log(`[debug ${new Date().toISOString()}] onMicOff fired, capturing =`, isCapturing());
       callDetection.onMicOff();
     },
+    onMicApps: (apps) => callDetection.onMicApps(apps),
+    onSoundApps: (apps) => callDetection.onSoundApps(apps),
   });
 
   stopMeetingWatcher = callDetection.start();
 
   // Dock click, Spotlight or Finder launch while Cora is in the menu bar.
-  app.on('activate', () => openMainWindow());
+  app.on('activate', () => { openMainWindow(); askForMissingPermissions(); });
 });
 
 // Quitting stops the live Recording and waits for every stopped Recording

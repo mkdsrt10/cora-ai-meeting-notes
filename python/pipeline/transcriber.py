@@ -12,7 +12,7 @@ downloaded, else kept as a gap; every segment carries `engine` ("gemini",
 "openai_compatible", "local" or "gap"), so the substitution is never quiet.
 
 Engines:
-  local              on-device MLX Whisper in pause-bounded chunks
+  local              on-device model in pause-bounded chunks (local_engine.py)
   gemini             Gemini audio, multi-minute windows (pipeline/gemini_asr.py)
   openai_compatible  POST {base_url}/audio/transcriptions on the profile's
                      OpenAI-compatible endpoint (OpenAI, Groq, a local server)
@@ -23,7 +23,7 @@ import os
 import shutil
 import time
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Sequence
 
 import ai_trace
 import policy
@@ -52,7 +52,7 @@ class Transcriber:
 
     def transcribe(self, audio_path: Path, *, prompt: str = "", context: Any = None,
                    prompt_for: Optional[Callable[[float, float], str]] = None, offset: float = 0.0,
-                   keep_audio_in: Optional[Path] = None) -> tuple[Segments, float, float]:
+                   keep_audio_in: Optional[Path] = None, cuts: Sequence[float] = ()) -> tuple[Segments, float, float]:
         """Transcribe one audio file. Returns (segments on the file's own
         timeline, audio duration, seconds of speech).
 
@@ -61,6 +61,8 @@ class Transcriber:
         offset: this file's start within the whole recording (context lookups).
         keep_audio_in: folder that gets audio_transcribed.* (the silence-
         stripped audio the model heard), when audio is retained.
+        cuts: where the speaker changes (speakers.voice_changes); on-device
+        models never get two voices in one clip.
 
         Dead air is dropped before transcription: a long unbroken pass over
         true silence is exactly when Whisper's decoder hallucinates repeated
@@ -79,7 +81,7 @@ class Transcriber:
         t0 = time.time()
         try:
             segments = self._adapter.segments(mixed, speech, dict(prompt=prompt, prompt_for=prompt_for, context=context,
-                                                                 offset=offset, trimmed=trimmed, mapping=mapping))
+                                                                 offset=offset, trimmed=trimmed, mapping=mapping, cuts=cuts))
         finally:
             if mixed != audio_path:
                 mixed.unlink(missing_ok=True)
@@ -102,7 +104,7 @@ class Transcriber:
 
 def transcriber(profile: dict[str, Any]) -> Transcriber:
     """The Transcriber for a Processing profile (`transcription`, and
-    `provider` for the OpenAI-compatible endpoint). Raises
+    `speech_provider`, else `provider`, for the OpenAI-compatible endpoint). Raises
     policy.LockdownError for a hosted engine under lockdown."""
     return _make(profile)
 
@@ -124,12 +126,17 @@ def _make(profile: dict[str, Any]) -> Transcriber:
     import credentials
     import db
     from .text_model import OPENAI_COMPATIBLE, resolve_base_url
-    preset = profile.get("provider") if profile.get("provider") in OPENAI_COMPATIBLE else "openai"
+    preset = profile.get("speech_provider") or profile.get("provider")
+    preset = preset if preset in OPENAI_COMPATIBLE else "openai"
     settings = credentials.provider_settings(preset)
     base_url = resolve_base_url(preset, settings.get("base_url"))
     if not policy.provider_allowed(preset, base_url):
         raise policy.LockdownError("Hosted transcription is disabled by enterprise lockdown.")
-    model = db.get_setting("openai_asr_model") or OPENAI_AUDIO_DEFAULTS.get(preset, OPENAI_AUDIO_DEFAULT)
+    default = OPENAI_AUDIO_DEFAULTS.get(preset, OPENAI_AUDIO_DEFAULT)
+    model = db.get_setting("openai_asr_model") or default
+    saved_for = db.get_setting("openai_asr_model_for")
+    if (saved_for and saved_for != preset) or model in {OPENAI_AUDIO_DEFAULT, *OPENAI_AUDIO_DEFAULTS.values()}:
+        model = default  # the saved name belongs to another provider
     return Transcriber(Windowed(OpenAICompatibleAudio(base_url, settings.get("api_key") or "", model).window,
                                 engine=engine), engine=engine, model=model)
 
@@ -146,7 +153,7 @@ class MlxWhisper:
         from .audio import _to_original_time
         from .transcribe import _transcribe_chunks, transcribe_local_mlx
         try:
-            return _transcribe_chunks(audio, speech, hints["prompt"], hints["prompt_for"])
+            return _transcribe_chunks(audio, speech, hints["prompt"], hints["prompt_for"], hints.get("cuts", ()))
         except Exception as exc:
             print(f"[Local MLX] Chunked transcription failed, using single pass: {exc}", flush=True)
         result = transcribe_local_mlx(hints["trimmed"], prompt=hints["prompt"])
@@ -155,25 +162,21 @@ class MlxWhisper:
                  "end": _to_original_time(float(seg.get("end", 0.0)), mapping)} for seg in result.get("segments", [])]
 
 
-def _mlx_installed() -> bool:
-    import importlib.util
-    return importlib.util.find_spec("mlx_whisper") is not None
-
-
 def local_fallback(speech: list[tuple[float, float]], hints: dict[str, Any]
                    ) -> Optional[Callable[[Path, float, float], Segments]]:
     """fallback(audio, start, end) for windowed.transcribe_windows: local MLX
     Whisper over this recording's speech stretches inside [start, end],
     segments in absolute times. None when no local model is downloaded (team
-    builds on Gemini ship none) or MLX isn't installed."""
-    from . import config
-    if not (_mlx_installed() and config.model_ready(config.resolve_whisper_model())):
+    builds on Gemini ship none) or the engine isn't installed."""
+    from . import config, local_engine
+    model_id = config.resolve_whisper_model()
+    if not (local_engine.installed(model_id) and config.model_ready(model_id)):
         return None
 
     def fallback(audio: Path, start: float, end: float) -> Segments:
         from . import transcribe
         inside = [(max(a, start), min(b, end)) for a, b in speech if b > start and a < end]
-        return transcribe._transcribe_chunks(audio, inside, hints["prompt"], hints["prompt_for"])
+        return transcribe._transcribe_chunks(audio, inside, hints["prompt"], hints["prompt_for"], hints.get("cuts", ()))
     return fallback
 
 
@@ -240,6 +243,7 @@ class OpenAICompatibleAudio:
 
         from .errors import AUTH_STATUS, ProviderAuthError
         from .gemini_asr import AsrCallError
+        from .text_model import refuse_redirect
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         mime = {".wav": "audio/wav", ".flac": "audio/flac"}.get(clip.suffix.lower(), "audio/flac")
         data = {"model": self.model, "response_format": "verbose_json", "prompt": _whisper_prompt(block)}
@@ -249,18 +253,25 @@ class OpenAICompatibleAudio:
                            input={"audio": fingerprint}) as trace:
             try:
                 res = requests.post(f"{self.base_url}/audio/transcriptions", headers=headers, data=data,
-                                    files={"file": (clip.name, clip.read_bytes(), mime)}, timeout=300)
+                                    files={"file": (clip.name, clip.read_bytes(), mime)}, timeout=300,
+                                    allow_redirects=False)
+                refuse_redirect(res, "openai_compatible")
                 res.raise_for_status()
             except (requests.ConnectionError, requests.Timeout) as exc:
                 raise AsrCallError(f"Transcription request failed: {exc}") from exc
             except requests.HTTPError as exc:
                 status = getattr(exc.response, "status_code", None)
-                if status in _RETRY_STATUS:
+                if status in _RETRY_STATUS or status == 413:   # too large: the window is split
                     raise AsrCallError(f"Transcription request failed: {exc}") from exc
                 if status in AUTH_STATUS:
                     raise ProviderAuthError("openai_compatible") from exc
                 raise
-            body = res.json()
+            try:
+                body = res.json()
+            except ValueError as exc:
+                raise AsrCallError("Transcription reply was not JSON") from exc
+            if not isinstance(body, dict):
+                raise AsrCallError("Transcription reply was not an object")
             raw = body.get("segments")
             if raw is None:
                 text = str(body.get("text") or "").strip()

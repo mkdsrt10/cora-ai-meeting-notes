@@ -10,11 +10,13 @@
 #
 # What it does, and nothing else: downloads the release DMG over HTTPS,
 # checks it against the release's published SHA-256, copies the .app into
-# Applications, and (optionally) opens it. It never runs anything from the DMG
-# and never uses sudo. Read it first if you like: it is short.
+# Applications, has the installed app download its speech model (0.5 GB, from
+# huggingface.co) so it is ready before the first call, and (optionally) opens
+# it. It never uses sudo. Read it first if you like: it is short.
 #
 # Options:  --version vX.Y.Z   install a specific release (default: latest)
 #           --dir PATH         install location (default: /Applications, else ~/Applications)
+#           --no-model         skip the speech model; Cora fetches it when first needed
 #           --open             launch the app when done
 #           --dry-run          show what would happen, change nothing
 #           -h, --help
@@ -25,6 +27,7 @@ APP_NAME="Cora AI Meeting Notes"
 VERSION=""
 DEST=""
 OPEN=0
+MODEL=1
 DRY=0
 
 say()  { printf '\033[1m==> %s\033[0m\n' "$*"; }
@@ -37,6 +40,7 @@ while [[ $# -gt 0 ]]; do
     --version) VERSION="${2:-}"; shift 2 ;;
     --dir)     DEST="${2:-}"; shift 2 ;;
     --open)    OPEN=1; shift ;;
+    --no-model) MODEL=0; shift ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option: $1 (try --help)" ;;
@@ -45,7 +49,14 @@ done
 
 # --- preflight ---------------------------------------------------------
 [[ "$(uname -s)" == "Darwin" ]] || die "Cora is a macOS app."
-[[ "$(uname -m)" == "arm64" ]]  || die "Cora needs Apple Silicon (M1 or later); this Mac is $(uname -m)."
+# The Mac's chip, not the shell's: a Terminal running under Rosetta says x86_64.
+if [[ "$(uname -m)" == "arm64" || "$(sysctl -n hw.optional.arm64 2>/dev/null)" == "1" ]]; then
+  CHIP="Apple Silicon"; SUFFIX="arm64.dmg"
+elif [[ "$(uname -m)" == "x86_64" ]]; then
+  CHIP="Intel"; SUFFIX="x86_64.DMG"
+else
+  die "Cora does not support this Mac's processor ($(uname -m))."
+fi
 major="$(sw_vers -productVersion | cut -d. -f1)"
 [[ "$major" -ge 14 ]] || die "Cora needs macOS 14 (Sonoma) or newer; this is $(sw_vers -productVersion)."
 for tool in curl shasum hdiutil ditto xattr; do
@@ -61,7 +72,7 @@ if [[ -z "$VERSION" ]]; then
 fi
 [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.]+)?$ ]] || die "unexpected version string: $VERSION"
 NUM="${VERSION#v}"
-DMG="Cora-AI-Meeting-Notes-${NUM}-arm64.dmg"
+DMG="Cora-AI-Meeting-Notes-${NUM}-${SUFFIX}"
 BASE="https://github.com/$REPO/releases/download/$VERSION"
 
 if [[ -z "$DEST" ]]; then
@@ -70,9 +81,10 @@ fi
 TARGET="$DEST/$APP_NAME.app"
 
 say "Plan"
-echo "  release : $VERSION ($DMG)"
+echo "  release : $VERSION for $CHIP ($DMG)"
 echo "  from    : $BASE/"
 echo "  install : $TARGET"
+[[ $MODEL -eq 1 ]] && echo "  model   : speech to text on this Mac, 0.5 GB from huggingface.co (--no-model to skip)"
 [[ $DRY -eq 1 ]] && { echo "  dry run : nothing will be downloaded or changed"; exit 0; }
 
 if pgrep -f "$TARGET/Contents/MacOS/" >/dev/null 2>&1; then
@@ -85,7 +97,10 @@ mnt="$work/mnt"
 cleanup() { hdiutil detach "$mnt" -quiet 2>/dev/null || true; rm -rf "$work"; }
 trap cleanup EXIT
 
-say "Downloading $DMG (about 650 MB)"
+if [[ "$CHIP" == "Intel" ]] && ! curl -fsSLI --proto '=https' --tlsv1.2 -o /dev/null "$BASE/$DMG.sha256"; then
+  die "$VERSION has no Intel download (or github.com is unreachable). Intel Macs need a release that includes $DMG."
+fi
+say "Downloading $DMG (several hundred MB)"
 progress="-sS"; [[ -t 1 ]] && progress="--progress-bar"   # a bar only in a real terminal; it floods logs otherwise
 curl -fL --proto '=https' --tlsv1.2 "$progress" -o "$work/$DMG" "$BASE/$DMG" || die "download failed: $BASE/$DMG"
 curl -fsSL --proto '=https' --tlsv1.2 -o "$work/$DMG.sha256" "$BASE/$DMG.sha256" \
@@ -111,6 +126,13 @@ ditto "$mnt/$APP_NAME.app" "$TARGET" || die "copy failed (disk full?)"
 xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null || true
 
 say "Installed $APP_NAME $VERSION"
+FETCH="$TARGET/Contents/Resources/app/python/fetch_model.py"
+[[ -f "$FETCH" ]] || FETCH="$TARGET/Contents/Resources/app.asar.unpacked/python/fetch_model.py"   # Electron releases
+if [[ $MODEL -eq 1 && -f "$FETCH" ]]; then   # older releases have no such file
+  say "Downloading the speech model (0.5 GB)"
+  "$TARGET/Contents/Resources/python-runtime/bin/python3" "$FETCH" </dev/null \
+    || warn "the speech model did not download; Cora will fetch it when it is first needed"
+fi
 if [[ ! -x "$TARGET/Contents/Resources/ffmpeg/bin/ffmpeg" ]] && ! command -v ffmpeg >/dev/null 2>&1; then
   warn "this release predates bundled ffmpeg; install it with:  brew install ffmpeg"
 fi

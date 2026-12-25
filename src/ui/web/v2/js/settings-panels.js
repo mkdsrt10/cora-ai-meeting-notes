@@ -2,7 +2,7 @@
 // settings keys as the classic look. Plugin settings arrive as
 // app.settings_section contributions and get a panel each, drawn by Cora.
 // Reuses js/processing.js (Processing profile incl. Live captions),
-// js/model-setup.js (model downloads) and js/providers.js (Where models run;
+// js/model-setup.js (model downloads) and js/providers.js (AI providers;
 // its markup is parked in #v2Park and moved into the panel when shown).
 // Classic script sharing global scope with the other v2 files.
 
@@ -63,8 +63,18 @@ defineSettingsPanel('meeting-types', { title: 'Meeting types', async render(host
     <button class="btn pri" type="button" data-save-meeting-types>Save</button>`;
 } });
 
-defineSettingsPanel('models', { title: 'Processing & models', async render(host){
-  host.innerHTML = `${head('Processing & models', 'The processing defaults used after recording stops, Live captions while recording, and the local models.')}
+// Shown while no AI writes the notes: no provider connected and no notes model on this Mac.
+async function noProviderWarning(connectButton){
+  const { notes_are_quick: quick, provider_connected: connected } = await api('/api/processing').catch(() => ({}));
+  if(!quick) return '';
+  return `<div class="warnbox" role="note" data-no-provider><div><strong>${connected ? 'Notes are made without AI' : 'No AI provider connected'}</strong>
+    <p>Calls are transcribed on this Mac, and notes are quick notes: lines picked from the transcript, not written by AI. Nothing leaves this Mac. ${connected ? 'For full written notes, choose your connected provider under Transcription &amp; notes; it then receives the transcript, your notes and the text in your snips, never audio or pictures.' : 'Connect a provider for full written notes; it then receives the transcript, your notes and the text in your snips, never audio or pictures.'}</p></div>
+    ${connectButton && !connected ? '<button class="btn pri" type="button" data-settings-panel="models-where">Connect a provider</button>' : ''}</div>`;
+}
+
+defineSettingsPanel('models', { title: 'Transcription & notes', async render(host){
+  host.innerHTML = `${head('Transcription & notes', 'What turns a recording into a transcript and notes, and where that happens.')}
+    ${await noProviderWarning(true)}
     <div class="proc" id="settingsProcessing"><p class="loading">Loading…</p></div><h3 class="sec">Local models</h3><div id="settingsModelRows"></div>`;
   await loadProcessingControls('#settingsProcessing');
   await renderSettingsModels();
@@ -76,7 +86,9 @@ async function renderSettingsModels(){
   const whisper = res.whisper_options || [];
   const current = status?.whisper?.model_id || whisper[0]?.id;
   host.innerHTML = `<div class="field"><label for="setWhisper">Transcription</label><div class="filters"><select id="setWhisper" class="inp">${whisper.map(o => `<option value="${esc(o.id)}"${o.id === current ? ' selected' : ''}>${esc(o.label)}${o.already_downloaded ? ' · on your Mac' : ''}</option>`).join('')}</select><span id="setWhisperAction"></span></div></div>
-    <div class="field"><label for="setLiquid">Notes &amp; summaries</label><select id="setLiquid" class="inp">${(res.liquid_options || []).map(o => `<option value="${esc(o.id)}"${o.id === res.selected_liquid_model ? ' selected' : ''}>${esc(o.label)}${o.already_downloaded ? ' · on your Mac' : ''}</option>`).join('')}</select></div>`;
+    <div class="field"><label for="setLiquid">Notes &amp; summaries</label><select id="setLiquid" class="inp">${(res.liquid_options || []).map(o => `<option value="${esc(o.id)}"${o.id === res.selected_liquid_model ? ' selected' : ''}>${esc(o.label)}${o.built_in ? ' · built in, no AI' : o.already_downloaded ? ' · on your Mac' : ''}</option>`).join('')}</select> <span id="setLiquidAction"></span></div>`;
+  const notesAction = () => offerNotesModelDownload(res.liquid_options, $('#setLiquid'), $('#setLiquidAction'));
+  notesAction();
   const action = () => {
     const o = whisper.find(x => x.id === $('#setWhisper')?.value);
     const slot = $('#setWhisperAction'); if(!slot) return;
@@ -85,11 +97,11 @@ async function renderSettingsModels(){
   };
   action();
   $('#setWhisper').addEventListener('change', async e => { try{ await saveSetting('whisper_model_choice', e.target.value); toast('Saved — used on the next recording processed'); }catch(error){ toast(error.message, true); } action(); });
-  $('#setLiquid').addEventListener('change', async e => { try{ await saveSetting('liquid_model', e.target.value); toast('Saved — used on the next notes generated'); }catch(error){ toast(error.message, true); } });
+  $('#setLiquid').addEventListener('change', async e => { try{ await saveSetting('liquid_model', e.target.value); notesAction(); toast('Saved — used on the next notes generated'); }catch(error){ toast(error.message, true); } });
 }
 
-defineSettingsPanel('models-where', { title: 'Where models run', async render(host){
-  host.innerHTML = head('Where models run', 'Local (Ollama, LM Studio, on-device) keeps meetings on your Mac. Hosted providers receive the transcript.');
+defineSettingsPanel('models-where', { title: 'AI providers', async render(host){
+  host.innerHTML = head('AI providers', 'Connect the AI services you want to use. Models on this Mac keep meetings here; the others receive what you choose to send.') + await noProviderWarning(false);
   unpark('byom', host);
   await loadProviderSettings();
 } });
@@ -109,10 +121,10 @@ defineSettingsPanel('plugins', { title: 'Plugins', async render(host){
     ${plugins.map(p => `<div class="row-set"><div><strong>${esc(p.name)}</strong><small>${p.enabled ? 'On' : 'Off'}${p.enabled_by_default ? '' : ' by default'}</small></div><label class="toggle"><input type="checkbox" data-plugin-toggle="${esc(p.id)}"${p.enabled ? ' checked' : ''} aria-label="${esc(p.name)}"><span></span></label></div>`).join('')}`;
 } });
 
-defineSettingsPanel('mcp', { title: 'Claude / ChatGPT (MCP)', async render(host){
+defineSettingsPanel('mcp', { title: 'Claude & ChatGPT', async render(host){
   const res = await api('/api/mcp/config');
   const block = (title, help, text, id) => `<h3 class="sec">${esc(title)}</h3><p class="muted">${help}</p><pre class="box" id="${id}">${esc(text)}</pre><button class="btn sm" type="button" data-copy-pre="${id}">Copy</button>`;
-  host.innerHTML = `${head('Claude Desktop & ChatGPT (MCP)', 'Cora includes a Model Context Protocol server: point Claude Desktop, Cursor, Windsurf or ChatGPT at it to query your transcripts and notes.')}
+  host.innerHTML = `${head('Claude & ChatGPT', 'Cora includes a Model Context Protocol server: point Claude Desktop, Cursor, Windsurf or ChatGPT at it to query your transcripts and notes.')}
     ${block('Claude Desktop', 'Add to <code>~/Library/Application Support/Claude/claude_desktop_config.json</code>:', JSON.stringify(res.claude_desktop_config, null, 2), 'mcpDesktop')}
     ${block('Cursor / Windsurf', 'Add to your project’s <code>.cursor/mcp.json</code>:', JSON.stringify(res.cursor_config, null, 2), 'mcpCursor')}
     ${block('Claude Code CLI', 'Run in your terminal:', res.claude_code_command || '', 'mcpCli')}`;
@@ -140,7 +152,7 @@ defineSettingsPanel('beta', { title: 'Beta', async render(host){
     <div class="field"><label for="setBetaName">Your name for the Cora team</label><input id="setBetaName" maxlength="100" value="${esc(name || '')}" placeholder="Optional"></div>
     <p><button class="btn" type="button" data-show-shared>Show what Cora shares</button></p>
     <h3 class="sec">Send feedback</h3><p class="muted">Anything not tied to one meeting. Please don't include customer names.</p>
-    <div class="rec-actions"><button type="button" class="btn sm" data-general-rating="up" aria-pressed="false" aria-label="Thumbs up">👍</button><button type="button" class="btn sm" data-general-rating="down" aria-pressed="false" aria-label="Thumbs down">👎</button></div>
+    <div class="rec-actions"><button type="button" class="btn sm" data-general-rating="up" aria-pressed="false" aria-label="Thumbs up">${glyph('up')}</button><button type="button" class="btn sm" data-general-rating="down" aria-pressed="false" aria-label="Thumbs down">${glyph('down')}</button></div>
     <div class="field"><label class="sr-only" for="setFeedback">Message</label><textarea id="setFeedback" maxlength="500" rows="3" placeholder="Your message to the Cora team"></textarea></div>
     <button class="btn" type="button" data-send-general>Send</button>
     <h3 class="sec">Audio on this Mac</h3><p class="muted">Older audio is removed first; transcripts and notes are kept.</p>
@@ -226,6 +238,7 @@ addEventListener('click', async event => {
 addEventListener('change', async event => {
   if(shell.page !== 'settings') return;
   const t = event.target;
+  const undo = () => { if(t.type === 'checkbox') t.checked = !t.checked; };   // not saved: show what is
   try{
     if(t.id === 'setNotesContext'){ await saveSetting('notes_context_enabled', t.checked); toast('Saved — used on the next notes run'); }
     else if(t.id === 'setRetainAudio'){ await saveSetting('retain_audio', t.checked); toast('Saved'); }
@@ -246,5 +259,5 @@ addEventListener('change', async event => {
       await Promise.all([refreshAppSurfaces(), refreshSuggestedCount(), refreshStages()]);
       toast(t.checked ? 'Plugin on.' : 'Plugin off.');
     }
-  }catch(error){ toast(error.message, true); }
+  }catch(error){ undo(); toast(error.message, true); }
 });

@@ -23,9 +23,10 @@ from typing import Any, Callable, Optional
 
 import ai_trace
 import policy
+from . import local_engine
 from .errors import ProviderAuthError, ProviderNotConfiguredError, from_provider
 
-LOCAL_DEFAULT = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+LOCAL_DEFAULT = local_engine.LLM_DEFAULT[local_engine.backend()]
 ANTHROPIC_DEFAULT = "claude-sonnet-5-5"
 GEMINI_DEFAULTS = {"vertex": "gemini-3.8-flash", "ai_studio": "gemini-3.7-flash"}
 # OpenAI-compatible preset -> (default base URL, default model). Every one is
@@ -111,6 +112,7 @@ class TextModel:
         self.provider = provider
         self.model = model
         self.local = provider == "local_mlx"
+        self.missing = isinstance(adapter, NoNotesModel)  # no notes model on this Mac: pipeline/quick_notes.py
         self.stats: dict[str, Any] = {"calls": 0, "output_tokens": 0, "finish_reason": None}
 
     def __enter__(self) -> "TextModel":
@@ -148,7 +150,9 @@ def text_model(profile: dict[str, Any], *, connection: Optional[dict[str, Any]] 
     preset = "gemini" if preset in {"vertex", "ai_studio"} else preset
     kind = provider_of(preset)
     settings = dict(connection) if connection is not None else _saved(preset)
-    model = profile.get("model") or settings.get("model") or default_model(preset)
+    chosen = profile.get("model")
+    chosen = None if chosen == "quick" else chosen  # what made earlier quick notes is not a choice of model
+    model = chosen or settings.get("model") or default_model(preset)
     if kind == "openai_compatible":
         settings["base_url"] = resolve_base_url(preset, settings.get("base_url"))
     if not policy.provider_allowed(preset, settings.get("base_url")):
@@ -158,8 +162,8 @@ def text_model(profile: dict[str, Any], *, connection: Optional[dict[str, Any]] 
 
 def _saved(preset: str) -> dict[str, Any]:
     if preset == "local_mlx":
-        import db
-        return {"model": db.get_setting("liquid_model", "")}
+        from .config import resolve_llm_model
+        return {"model": resolve_llm_model()}
     import credentials
     return credentials.provider_settings(preset)
 
@@ -167,6 +171,11 @@ def _saved(preset: str) -> dict[str, Any]:
 def _adapter(preset: str, model: str, settings: dict[str, Any]) -> Any:
     kind = provider_of(preset)
     if kind == "local_mlx":
+        from .config import notes_model_here
+        if not notes_model_here(model):
+            return NoNotesModel()
+        if local_engine.backend() == local_engine.CPU:
+            return local_engine.LlamaText(model if local_engine.llm_runs_here(model) else LOCAL_DEFAULT)
         return MlxText(model)
     if kind == "anthropic":
         return AnthropicText(model, settings.get("api_key") or "")
@@ -228,11 +237,13 @@ def list_models(preset: str, *, base_url: Optional[str] = None, api_key: Optiona
     else:
         headers = {"Authorization": f"Bearer {key}"} if key else {}
     try:
-        res = requests.get(f"{url}/models", headers=headers, timeout=MODELS_TIMEOUT_S)
+        res = requests.get(f"{url}/models", headers=headers, timeout=MODELS_TIMEOUT_S, allow_redirects=False)
     except requests.Timeout:
         raise ModelListError(f"{host} did not answer in {MODELS_TIMEOUT_S}s.") from None
     except requests.RequestException:
         raise ModelListError(f"Could not reach {host}. Is it running?") from None
+    if 300 <= res.status_code < 400:
+        raise ModelListError("The endpoint sends requests on to another address. Enter that address instead.")
     if res.status_code in (401, 403):
         raise ModelListError("The provider rejected the API key.")
     if res.status_code == 404:
@@ -276,11 +287,20 @@ def _retrying(call: Callable[[], Any], provider: Optional[str] = None) -> Any:
     raise AssertionError("unreachable")
 
 
+def refuse_redirect(res: Any, provider: Optional[str]) -> None:
+    """The policy (lockdown) allowed the address in Settings, not one the server names: meeting text,
+    audio and keys never follow a redirect. Requests are sent with allow_redirects=False."""
+    if 300 <= res.status_code < 400:
+        raise ProviderNotConfiguredError(provider, "The AI provider's address sends requests on to another one. "
+                                         "Enter the final address in Settings.")
+
+
 def _post(url: str, headers: dict[str, str], payload: dict[str, Any], provider: Optional[str] = None) -> dict[str, Any]:
     import requests
 
     def call() -> dict[str, Any]:
-        res = requests.post(url, headers=headers, json=payload, timeout=90)
+        res = requests.post(url, headers=headers, json=payload, timeout=90, allow_redirects=False)
+        refuse_redirect(res, provider)
         res.raise_for_status()
         return res.json()
     return _retrying(call, provider)
@@ -346,6 +366,11 @@ class AnthropicText(_Remote):
                  "finish_reason": data.get("stop_reason")})
 
 
+# Mechanical passes: at Gemini's default thinking, writing 80 tokens took 13 s.
+# Notes and speaker names keep the default.
+QUICK_PASSES = frozenset({"romanize", "template.select"})
+
+
 class GeminiText(_Remote):
     trace_provider = "gemini"
 
@@ -356,10 +381,39 @@ class GeminiText(_Remote):
         if self._client is None:
             import credentials
             self._client = credentials.build_gemini_client()
-        res = _retrying(lambda: self._client.models.generate_content(
-            model=self.model, contents=prompt,
-            config={"system_instruction": system or None, "max_output_tokens": max_tokens}), "gemini")
+        config: dict[str, Any] = {"system_instruction": system or None, "max_output_tokens": max_tokens}
+        quick = trace in QUICK_PASSES and "gemini-3" in self.model
+
+        def call() -> Any:
+            if quick:
+                try:
+                    return self._client.models.generate_content(
+                        model=self.model, contents=prompt, config={**config, "thinking_config": {"thinking_level": "low"}})
+                except Exception as exc:
+                    if "thinking" not in str(exc).lower():
+                        raise
+            return self._client.models.generate_content(model=self.model, contents=prompt, config=config)
+        res = _retrying(call, "gemini")
         return (res.text.strip() if res and res.text else ""), gemini_usage(res)
+
+
+class NotesModelMissing(RuntimeError):
+    def __init__(self) -> None:
+        super().__init__("This needs an AI provider or a notes model: connect or download one in Settings > Transcription & notes.")
+
+
+class NoNotesModel:
+    """Stands in when no notes model was downloaded. Cora never fetches one by itself."""
+    trace_provider = "none"
+
+    def complete(self, prompt: str, *, system: str, max_tokens: int, trace: str) -> tuple[str, dict[str, Any]]:
+        raise NotesModelMissing()
+
+    def fits(self, text: str, reserve: int) -> bool:
+        return True
+
+    def close(self) -> None:
+        pass
 
 
 class MlxText:
@@ -443,8 +497,11 @@ class FakeText:
 
 def gemini_usage(response: Any) -> dict[str, Any]:
     meta = getattr(response, "usage_metadata", None)
+    candidates = getattr(response, "candidates", None)
+    reason = getattr(candidates[0], "finish_reason", None) if isinstance(candidates, (list, tuple)) and candidates else None
     return {"input_tokens": getattr(meta, "prompt_token_count", None),
-            "output_tokens": getattr(meta, "candidates_token_count", None)}
+            "output_tokens": getattr(meta, "candidates_token_count", None),
+            "finish_reason": str(getattr(reason, "name", reason) or "") or None}
 
 
 class _TracedModels:

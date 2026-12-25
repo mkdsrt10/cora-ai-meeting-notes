@@ -17,6 +17,7 @@ def isolate(monkeypatch):
 
 
 def test_mode_defaults_and_overrides_do_not_mutate_preferences(monkeypatch):
+    monkeypatch.setattr("credentials.get_public_status", lambda: {"presets": {"gemini": {"configured": True}}})  # not this machine's keys
     monkeypatch.setattr(processing, 'preferences', lambda: processing.validate({'mode': 'cloud'}))
     assert processing.resolve()['transcription'] == 'gemini'
     selected = processing.resolve({'mode': 'local_thorough', 'template': 'technical_review'})
@@ -181,3 +182,26 @@ def test_summary_variant_uses_the_profiles_text_model(fake_text):
     call = fake_text.calls[0]
     assert 'checklist' in call['system'] and 'deck!' in call['prompt'] and call['trace'] == 'summary_variant.action_items_only'
     assert fake_text.closed
+
+
+@pytest.mark.parametrize("last, ready, expected", [
+    ("local_mlx", [], ("gemini", "local")),
+    ("groq", ["groq"], ("groq", "local")),
+    ("anthropic", ["anthropic"], ("anthropic", "local")),
+    ("local_mlx", ["openrouter"], ("openrouter", "local")),
+    ("groq", ["groq", "gemini"], ("groq", "gemini")),
+    ("openai", ["gemini"], ("gemini", "gemini")),  # its key was removed since
+    ("ai_studio", ["gemini", "openai"], ("gemini", "gemini")),
+])
+def test_cloud_uses_the_provider_the_user_connected(monkeypatch, last, ready, expected):
+    import credentials
+    presets = {name: {"configured": name in ready} for name in ("openai", "groq", "openrouter", "anthropic", "gemini")}
+    monkeypatch.setattr(credentials, "get_public_status", lambda: {"notes_llm_provider": last, "presets": presets})
+    out = processing.validate({"mode": "cloud"})
+    assert (out["provider"], out["transcription"]) == expected
+    if last == "groq":  # offered in view, never assumed
+        assert processing.cloud_defaults()["transcription"] == ("gemini" if "gemini" in ready else "groq")
+    # What the user picked wins, and a local mode never reaches for a connected provider.
+    assert processing.validate({"mode": "cloud", "provider": "anthropic", "transcription": "local"})["provider"] == "anthropic"
+    local = processing.validate({"mode": "local_light"})
+    assert (local["provider"], local["transcription"]) == ("local_mlx", "local")

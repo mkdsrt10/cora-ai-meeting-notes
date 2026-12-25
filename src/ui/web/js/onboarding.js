@@ -16,8 +16,8 @@ async function showOnboardingStep(index){
   // ONBOARDING_STEPS; positional indexing would show the wrong section for
   // every step after them.
   $$('.onboarding-step').forEach(el => el.hidden = el.dataset.step !== step);
-  $('#onboardingSteps').innerHTML = ONBOARDING_STEPS.map((_, i) => `<span class="${i <= index ? 'done' : ''}"></span>`).join('');
-  if(step === 'permissions') refreshPermissionStatus();
+  $('#onboardingSteps').innerHTML = ONBOARDING_STEPS.slice(1).map((_, i) => `<span class="${i < index ? 'done' : ''}"></span>`).join('');
+  if(step === 'permissions') askForPermissions();
   if(step === 'meeting-types') loadOnboardingMeetingTypes();
   if(step === 'models') loadOnboardingModels();
 }
@@ -67,7 +67,7 @@ function onboardingIsLocalMode(){
   return !!mode && mode.startsWith('local');
 }
 
-// Whisper/Qwen lists only apply to local modes; the Gemini key only to Cloud.
+// Whisper/Qwen lists only apply to local modes; the provider key only to Cloud.
 function syncOnboardingLocalModels(){
   const local = onboardingIsLocalMode();
   $('#onboardingLocalModels').hidden = !local;
@@ -113,7 +113,7 @@ async function loadOnboardingModels(){
       `).join('');
     };
     renderOptions('#onboardingWhisperOptions', res.whisper_options || [], onboardingSelectedWhisperModel, 'whisperModel');
-    renderOptions('#onboardingLiquidOptions', res.liquid_options || [], onboardingSelectedLiquidModel, 'liquidModel');
+    renderOptions('#onboardingLiquidOptions', (res.liquid_options || []).filter(o => o.already_downloaded), onboardingSelectedLiquidModel, 'liquidModel');
     $$('#onboardingWhisperOptions input').forEach(input => input.addEventListener('change', () => { onboardingSelectedWhisperModel = input.value; }));
     $$('#onboardingLiquidOptions input').forEach(input => input.addEventListener('change', () => { onboardingSelectedLiquidModel = input.value; }));
   }catch(error){ toast(error.message, true); }
@@ -134,19 +134,36 @@ $('#onboardingAddPerson')?.addEventListener('click', async () => {
   }catch(error){ toast(error.message, true); }
 });
 
+let micRefused = false;
 async function refreshPermissionStatus(){
   if(!window.electronAPI?.getPermissionStatus) return;
   const status = await window.electronAPI.getPermissionStatus();
-  const paint = (el, value) => { el.textContent = value; el.className = 'stage-pill ' + (value === 'granted' ? 'coached' : 'needs_diarization'); };
+  const words = { granted: 'Granted', denied: 'Denied', restricted: 'Not allowed' };
+  const paint = (el, value) => { el.textContent = words[value] || 'Not granted yet'; el.className = 'stage-pill ' + (value === 'granted' ? 'coached' : 'needs_diarization'); };
   paint($('#permMicStatus'), status.microphone);
+  // macOS asks once: after a no, only System Settings can change it.
+  micRefused = status.microphone === 'denied';
+  $('#permMicBtn').textContent = micRefused ? 'Open Settings' : 'Grant';
   paint($('#permScreenStatus'), status.screen);
   if($('#permAccessibilityStatus')) paint($('#permAccessibilityStatus'), status.accessibility);
   // Microphone picker appears once mic access is granted; optional (unset = System default).
   const micField = $('#onboardingMicrophoneField');
   if(micField){
+    const wasHidden = micField.hidden;
     micField.hidden = status.microphone !== 'granted';
-    if(!micField.hidden) await loadMicrophonePicker('#onboardingMicrophone');
+    if(wasHidden && !micField.hidden) await loadMicrophonePicker('#onboardingMicrophone');
   }
+}
+// macOS asks for each missing permission in turn; the pills follow along.
+let permissionTimer = null;
+async function askForPermissions(){
+  refreshPermissionStatus();
+  clearInterval(permissionTimer);
+  permissionTimer = setInterval(() => {
+    if(ONBOARDING_STEPS[onboardingStepIndex] !== 'permissions') return clearInterval(permissionTimer);
+    refreshPermissionStatus();
+  }, 2000);
+  try{ await window.electronAPI?.requestPermissions?.(); }catch{ /* the buttons below still work */ }
 }
 wireMicrophonePicker('#onboardingMicrophone', '#onboardingMicrophoneRefresh');
 
@@ -217,10 +234,35 @@ $('#modalTabAiStudio')?.addEventListener('click', () => {
 $('#modalVertexAuthType')?.addEventListener('change', () => toggleAuthTypeFields('modal'));
 $('#modalBtnTest')?.addEventListener('click', () => doTestCredentials('modal'));
 $('#modalBtnSave')?.addEventListener('click', () => {
-  doSaveCredentials('modal', () => setTimeout(closeCredentialsModal, 700));
+  doSaveCredentials('modal', () => {
+    setTimeout(closeCredentialsModal, 700);
+    if(ONBOARDING_STEPS[onboardingStepIndex] === 'models' && !onboardingIsLocalMode() && $('#onboardingOverlay').style.display !== 'none') useConnectedProvider().catch(error => toast(error.message, true));
+  });
 });
 
-$('#onboardingCloudKeyBtn')?.addEventListener('click', () => openCredentialsModal());
+// Gemini has its own dialog (AI Studio key or Vertex); the others need only a key.
+$('#onboardingCloudProvider')?.addEventListener('change', event => { $('#onboardingCloudKeyInput').hidden = event.target.value === 'gemini'; });
+$('#onboardingCloudKeyBtn')?.addEventListener('click', async event => {
+  const provider = $('#onboardingCloudProvider').value;
+  if(provider === 'gemini') return openCredentialsModal();
+  const input = $('#onboardingCloudKeyInput'), button = event.currentTarget;
+  if(!input.value.trim()) return toast('Paste the API key first', true);
+  button.disabled = true;
+  try{
+    await api('/api/credentials/save', { method: 'POST', body: JSON.stringify({ provider, api_key: input.value.trim() }) });
+    input.value = '';
+    await useConnectedProvider();
+  }catch(error){ toast(error.message, true); }
+  finally{ button.disabled = false; }
+});
+// Setup's Cloud choice follows the provider just connected.
+async function useConnectedProvider(){
+  cloudDefaults = (await api('/api/processing')).cloud_defaults || cloudDefaults;
+  if(onboardingIsLocalMode()) return;   // switched to Local meanwhile: that choice stands
+  applyProcessingMode($('#onboardingProcessing'), 'cloud');
+  const speech = NOTES_PROVIDER_NAMES[cloudDefaults.transcription] || 'this Mac';
+  $('#onboardingCloudStatus').textContent = `Connected. Notes: ${NOTES_PROVIDER_NAMES[cloudDefaults.provider]}. Speech to text: ${speech}.`;
+}
 $('#closeCredentialsModal')?.addEventListener('click', closeCredentialsModal);
 $('#credentialsModal')?.addEventListener('click', (e) => {
   if (e.target.id === 'credentialsModal') closeCredentialsModal();
@@ -229,7 +271,7 @@ $('#credentialsModal')?.addEventListener('click', (e) => {
 $$('[data-onboarding-next]').forEach(btn => btn.addEventListener('click', () => showOnboardingStep(Math.min(onboardingStepIndex + 1, ONBOARDING_STEPS.length - 1))));
 $$('[data-onboarding-back]').forEach(btn => btn.addEventListener('click', () => showOnboardingStep(Math.max(onboardingStepIndex - 1, 0))));
 
-$('#permMicBtn')?.addEventListener('click', async () => { await window.electronAPI?.requestMicrophoneAccess(); refreshPermissionStatus(); });
+$('#permMicBtn')?.addEventListener('click', async () => { await (micRefused ? window.electronAPI?.openMicrophoneSettings() : window.electronAPI?.requestMicrophoneAccess()); refreshPermissionStatus(); });
 $('#permScreenBtn')?.addEventListener('click', () => window.electronAPI?.openScreenRecordingSettings());
 $('#permAccessibilityBtn')?.addEventListener('click', () => window.electronAPI?.openAccessibilitySettings());
 $('#permRecheckBtn')?.addEventListener('click', refreshPermissionStatus);

@@ -1,7 +1,10 @@
 // The Capture helper stdout grammar, parsed in one place.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseHelperLine } = require('../../src/recording/capture-helper');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { parseHelperLine, startMicWatch } = require('../../src/recording/capture-helper');
 
 test('audio level line becomes a level event', () => {
   assert.deepEqual(parseHelperLine('AUDIO_LEVEL mic=-12.5 sys=-60.0'), { type: 'level', mic: -12.5, sys: -60 });
@@ -43,9 +46,6 @@ test('chatter is ignored', () => {
 });
 
 // The real adapter, against stand-in helper scripts (no Swift binaries).
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
 const { createCaptureHelperFactory, listAudioDevices } = require('../../src/recording/capture-helper');
 
 // A stand-in helper: a Node script, so signal handling is predictable.
@@ -178,4 +178,30 @@ test('real adapter: every speaker-watch line except level meters lands in the pe
   assert.match(log, /AppleScript -1719: Invalid index/);
   assert.match(log, /SPEAKER_ACTIVE: Jane Doe/);
   assert.doesNotMatch(log, /AUDIO_LEVEL/, 'level meters stay out of the log');
+});
+
+test('real adapter: speaker-watch is told when the audio file starts', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cora-anchor-'));
+  const got = path.join(dir, 'anchor.txt');
+  const captureBin = stubBin(dir, 'dual-capture', 'console.log("Session timeline anchored by Mic track."); setTimeout(() => {}, 5000);');
+  const speakerWatchBin = stubBin(dir, 'speaker-watch', `process.stdin.once("data", (d) => require("fs").writeFileSync(require("path").join(__dirname, "anchor.txt"), d)); setTimeout(() => {}, 5000);`);
+  const before = Date.now() / 1000;
+  const helper = createCaptureHelperFactory({ captureBin, speakerWatchBin }, { inboxDir: dir, logsDir: dir }, { exitTimeoutMs: 200 })({ recordingId: 'meeting_anchor' });
+  for (let i = 0; i < 100 && !(fs.existsSync(got) && fs.readFileSync(got, 'utf8')); i++) await new Promise((r) => setTimeout(r, 50));
+  const [word, epoch] = fs.readFileSync(got, 'utf8').trim().split(' ');
+  assert.equal(word, 'ANCHOR');
+  assert.ok(Number(epoch) >= before && Number(epoch) <= Date.now() / 1000);
+  await helper.stop();
+});
+
+test('mic-watch: the apps on the microphone are passed on, and one that dies is started again', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cora-mic-'));
+  const bin = path.join(dir, 'mic-watch');
+  fs.writeFileSync(bin, '#!/bin/sh\necho "MIC_APPS com.a.b,com.c.d"\necho "MIC_APPS "\necho "SOUND_APPS com.e.f"\nexit 3\n', { mode: 0o755 });
+  const seen = [];
+  const stop = startMicWatch(bin, { onMicOn() {}, onMicOff() {}, onMicApps: (a) => seen.push(a), onSoundApps: (a) => assert.deepEqual(a, ['com.e.f']) }, { retryMs: [20] });
+  for (let i = 0; i < 200 && seen.length < 4; i++) await new Promise((r) => setTimeout(r, 20));
+  stop();
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.deepEqual(seen.slice(0, 4), [['com.a.b', 'com.c.d'], [], ['com.a.b', 'com.c.d'], []]);
 });

@@ -19,6 +19,7 @@ response body can reach the queue or the UI.
 """
 from __future__ import annotations
 
+import errno
 from typing import Any
 
 from pipeline import errors
@@ -47,6 +48,7 @@ def _chain(exc: BaseException):
 
 
 def _typed(exc: BaseException) -> errors.ProcessingError | None:
+    import active_runs
     import policy
     import processing
     if isinstance(exc, errors.ProcessingError):
@@ -54,6 +56,10 @@ def _typed(exc: BaseException) -> errors.ProcessingError | None:
     if isinstance(exc, policy.LockdownError):
         err = errors.ProcessingError("Cloud processing is disabled by enterprise lockdown. Use an on-device model.")
         err.code, err.retryable = "lockdown", False
+        return err
+    if isinstance(exc, active_runs.AlreadyProcessing):
+        err = errors.ProcessingError("This meeting is already being processed.")
+        err.code, err.retryable = "busy", True
         return err
     if isinstance(exc, processing.ProcessingBusyError):
         err = errors.ProcessingError("Another processing job is running; this one will be retried when it finishes.")
@@ -63,6 +69,10 @@ def _typed(exc: BaseException) -> errors.ProcessingError | None:
         return errors.MissingDependencyError(getattr(exc, "name", None) or "")
     if type(exc).__name__ == "DefaultCredentialsError":  # google.auth: no Gemini credentials
         return errors.ProviderNotConfiguredError("gemini")
+    if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
+        return errors.ProcessingError("This Mac's disk is full. Free some space, then process the meeting again.")
+    if isinstance(exc, PermissionError):
+        return errors.ProcessingError("Cora may not write to its own folder. Check the folder's permissions, then try again.")
     return errors.from_provider(exc, None)
 
 

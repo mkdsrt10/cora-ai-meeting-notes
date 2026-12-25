@@ -55,6 +55,10 @@ def set_call_live(live: bool) -> None:
         meter.call_live = True
 
 
+def call_live() -> bool:
+    return _call_live
+
+
 def mark_stage(stage: str) -> None:
     """Called by pipeline/common._write_progress at each stage boundary."""
     meter = _current
@@ -234,7 +238,8 @@ class RunMeter:
 def start(**kwargs: Any) -> RunMeter:
     """A meter for the run starting now; stages are marked into it until stopped."""
     global _current
-    meter = RunMeter(call_live=_call_live or bool(kwargs.pop("call_live", False)), **kwargs)
+    live = bool(kwargs.pop("call_live", False))  # taken out first: `or` would leave it in kwargs during a Call
+    meter = RunMeter(call_live=_call_live or live, **kwargs)
     _current = meter
     return meter
 

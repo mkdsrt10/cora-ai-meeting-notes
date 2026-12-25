@@ -1,14 +1,14 @@
 # Processing profiles (minimal implementation)
 
-Setup and **Settings → Processing & models** save one `processing_preferences` object. Stopping a desktop recording already calls `/api/process-recording`; that route now resolves the saved profile once for the whole run. Existing installations preserve their previous ASR choice until a profile is saved. Saving credentials alone never selects cloud processing.
+Setup and **Settings → Transcription & notes** save one `processing_preferences` object. Stopping a desktop recording already calls `/api/process-recording`; that route now resolves the saved profile once for the whole run. Existing installations preserve their previous ASR choice until a profile is saved. Saving credentials alone never selects cloud processing.
 
 | Mode | Transcription | Notes |
 |---|---|---|
-| `local_light` | Existing MLX Whisper configuration | Existing targeted extraction, with template guidance |
-| `local_thorough` | Existing MLX Whisper configuration | Selected MLX model, whole-input JSON generation or hierarchical passes |
-| `cloud` | Existing windowed Gemini ASR | Configured cloud provider; Gemini by default |
+| `local_light` | The speech model chosen in Settings (docs/transcription.md) | Quick notes picked from the transcript by rules (`pipeline/quick_notes.py`); targeted extraction with a notes model, if the user downloaded one |
+| `local_thorough` (Apple Silicon) | Same | Selected MLX model, whole-input JSON generation or hierarchical passes |
+| `cloud` | Gemini if connected, else this Mac. OpenAI, Groq and other endpoints receive audio only when you choose them for speech: a connected key is not consent to send it | The provider you connected: Gemini, OpenAI, Anthropic, OpenRouter, Groq, or an endpoint of your own |
 
-Cloud is a preset: local audio preparation, OCR and Accessibility speaker alignment still happen on the Mac. Model inference for ASR, speaker-name/romanization helpers, template selection and notes uses the cloud in this preset. Google credentials are required for ASR even if another provider generates notes. No new provider SDK or extension runtime was introduced.
+Cloud is a preset: local audio preparation, OCR and Accessibility speaker alignment still happen on the Mac. Model inference for ASR, speaker-name/romanization helpers, template selection and notes uses the cloud in this preset. No new provider SDK or extension runtime was introduced.
 
 ## Templates and overrides
 

@@ -8,7 +8,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/mkdsrt10/cora-ai-meeting-notes?label=release)](https://github.com/mkdsrt10/cora-ai-meeting-notes/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![macOS 14+ · Apple Silicon](https://img.shields.io/badge/macOS-14%2B%20%C2%B7%20Apple%20Silicon-black)
+![macOS 14+ · Apple Silicon and Intel](https://img.shields.io/badge/macOS-14%2B%20%C2%B7%20Apple%20Silicon%20%2B%20Intel-black)
 [![Stars](https://img.shields.io/github/stars/mkdsrt10/cora-ai-meeting-notes?style=flat&logo=github)](https://github.com/mkdsrt10/cora-ai-meeting-notes/stargazers)
 [![Forks](https://img.shields.io/github/forks/mkdsrt10/cora-ai-meeting-notes?style=flat)](https://github.com/mkdsrt10/cora-ai-meeting-notes/forks)
 [![Issues](https://img.shields.io/github/issues/mkdsrt10/cora-ai-meeting-notes)](https://github.com/mkdsrt10/cora-ai-meeting-notes/issues)
@@ -35,7 +35,7 @@ capabilities with plugins, and let other AI tools query your meetings.
 | | Typical AI note-taker | Cora |
 |---|---|---|
 | Source | Closed | **MIT, all of it** |
-| Where it runs | Vendor's cloud | **Your Mac by default** (MLX Whisper + a local LLM); cloud is an opt-in you pick |
+| Where it runs | Vendor's cloud | **Your Mac by default** (a compact speech model + a local LLM); cloud is an opt-in you pick |
 | Model | Whatever they choose | **Bring your own**: local, your fine-tuned Whisper, or your own cloud key |
 | Meeting bot | Often joins the call | **None**: captures system audio + mic natively |
 | Extend it | Their roadmap | **Plugins**, MCP server, plain SQLite + Markdown on disk |
@@ -67,8 +67,9 @@ capabilities with plugins, and let other AI tools query your meetings.
 - **Fluent in Hinglish.** Hindi and English in one sentence, written the way it was spoken.
 - **Sees what's on screen.** Snap a slide or dashboard (⌘⇧S); Apple Vision OCR reads it on your Mac
   and the numbers land in your notes next to what was said.
-- **Notes you can act on.** Summary, decisions and action items with owners, written by a local LLM
-  (Qwen3 4B by default).
+- **Notes you can act on.** With no key and no notes model, quick notes pick the action items,
+  decisions, questions and topics straight from the transcript. For written notes, connect an AI
+  provider or download a local notes model in Settings.
 - **Remembers your world.** Each call is primed with its participants, title, your own notes, slide
   text, past meetings with the same people and your vocabulary, so names and jargon come out right.
 - **Organises your work behind the scenes.** Action items are real records that survive reprocessing.
@@ -170,8 +171,9 @@ it. See [Contributing](#contributing).
 
 ## Requirements
 
-- macOS 14+ on Apple Silicon (M1 or later). The local ML stack (`mlx`, `mlx-whisper`, `mlx-lm`) needs Metal.
-- 16 GB+ recommended for fully local processing; on smaller Macs Cora recommends cloud processing, and
+- macOS 14+ on Apple Silicon (M1 or later) or Intel (with AVX2: any Mac that runs macOS 14). On Intel,
+  local notes are very slow (connect any AI provider instead), and local Hinglish live captions and Local · Thorough are missing: [docs/INTEL.md](docs/INTEL.md).
+- 16 GB+ recommended for fully local processing; on smaller Macs Cora suggests cloud processing once you connect an AI provider, and
   never sends anything to the cloud without your explicit choice.
 
 ## Install
@@ -185,8 +187,8 @@ to start. Cora is open source and **not notarized** (that needs a paid Apple Dev
 browser-downloaded DMG shows a "can't verify" warning; the script avoids it. Read the short script
 first if you like. Details and the manual DMG route: [docs/INSTALL.md](docs/INSTALL.md).
 
-Models are not bundled; first run downloads public ones from Hugging Face
-(`mlx-community/whisper-small-mlx`, `mlx-community/Qwen3-4B-Instruct-2507-4bit`). On first launch macOS
+The installer picks the build for your Mac's chip. The one model Cora downloads by itself is for speech
+(Nemotron 3.5, 0.5 GB, from Hugging Face). On first launch macOS
 asks for **Microphone**, **Screen Recording** (to capture the other side of the call; no video is
 recorded) and **Accessibility** (to read who is speaking).
 
@@ -208,7 +210,7 @@ See [docs/SETUP.md](docs/SETUP.md) for permissions, troubleshooting and running 
 instance.
 
 Models are not bundled; the first run downloads public ones from Hugging Face
-(`mlx-community/whisper-small-mlx` and `mlx-community/Qwen3-4B-Instruct-2507-4bit`). You can pick
+(see [docs/transcription.md](docs/transcription.md#on-this-mac)). You can pick
 others in onboarding or point `local_whisper_models` at your own fine-tuned checkpoints.
 
 | Command | What it does |
@@ -236,7 +238,7 @@ first run):
 
 | Key | Purpose |
 |---|---|
-| `whisper_model` | Public MLX Whisper repo used when no local fine-tuned model is configured |
+| `whisper_model` | Speech model used when no local fine-tuned model is configured: a compact model from [docs/transcription.md](docs/transcription.md#on-this-mac), or on Apple Silicon any MLX Whisper repo |
 | `local_whisper_models` | Your own checkpoints, in priority order: `[{"path": "~/my-whisper-mlx", "label": "..."}]` |
 | `transcription_vocabulary_hint` | A static base hint biasing Whisper's spelling, combined at runtime with a glossary from known people and past transcripts |
 | `silence_min_gap_seconds` / `silence_threshold_db` | Tuning for the dead-air detection that runs before local transcription |
@@ -253,7 +255,8 @@ SQLite database.
 ## Architecture
 
 ```
-src/main.js            Electron: tray, windows, IPC, capture/recording state machine
+src/main.js            tray, windows, IPC, capture/recording state machine
+src-tauri/             the app's Rust shell: runs src/main.js, windows and macOS calls
 src/main/              paths.js (code vs data), api-client.js (token, server handshake), security.js
 src/ui/web/js/         dashboard UI — ordered classic scripts, one feature per file (see index.html)
 capture/, bin/         Swift helpers: dual-track capture, mic activity, active speaker, OCR
@@ -298,7 +301,7 @@ local trace store.
 
 ## Known limitations
 
-- macOS on Apple Silicon only. Windows and Linux are not supported yet.
+- macOS only (Apple Silicon and Intel). Windows and Linux are not supported yet.
 - On-device live captions are English-first; Hinglish live captions need a 16 GB+ Mac and the Whisper
   Turbo Hinglish model.
 - Local notes quality trails a cloud model on action items and decisions; see [docs/RESEARCH.md](docs/RESEARCH.md).

@@ -1,5 +1,77 @@
 # Changelog
 
+## Unreleased
+
+- **Snips are part of the notes.** Parts of the screen you capture during a call now show in the meeting's Notes with their time, go into exports and MCP, and their text is given to the summary at the moment you took it. Before, the summary never saw them. A snip taken just before Stop, or while paused, is kept. You can delete one. Pictures never leave your Mac.
+- **Continue recording** is a button on every finished meeting: what you record next is added to its transcript and notes. If the added part cannot be processed, the meeting says so and offers another try.
+- **Delete a meeting** from its menu: files go to the Trash, the recorder's original audio with them, and Cora removes everything it stored about it. The text is overwritten in the database files too, not only unlisted.
+- Click a time in the transcript to hear it.
+- Hindi lines are labelled Hindi for Claude and other MCP clients; every line used to say English.
+- **The meeting list loads in half the time**, and Cora's window opens sooner. The list is asked for every few seconds while a call is processed, so this saves battery too.
+- A part you were adding to a meeting when Cora quit is picked up at the next start.
+- **A damaged database no longer stops Cora.** It keeps a copy a day on this Mac and puts it back; the damaged file is set aside, never deleted.
+- When a hosted speech service is down, Cora moves the rest of the call to this Mac at once instead of asking again for every part.
+- A recording nobody could transcribe says so; before, a notes model was asked to summarise nothing. A full disk gets a clear message.
+- **While no AI provider is connected, Cora chooses this Mac for both transcripts and notes,** in setup, in Settings and when you process a meeting again.
+- Deleting a folder really unfiles its meetings, and Home no longer stays filtered to it. Retry is not offered for a recording with no sound.
+- **The call's sound comes back by itself.** When macOS ends it mid-call (sleep, a screen unplugged), Cora starts it again and says so; before, the rest of the call held only your side.
+- **No microphone, or no permission for one side, no longer means no recording.** Cora records the side it can hear, says what is missing and how to allow it, and lets a microphone plugged in later join.
+- Speaker names stay in step after the Mac slept during a call.
+- **From one call straight into another in a different app:** the first recording ends and the second call is offered, also when you dismissed the first.
+- A recording that cannot start says why, and never waits for a busy service.
+- **Speaker names:** a quiet you on loudspeakers is you, short replies get their own line, someone who shares your first name is not you, a first name on a tile becomes the full name from the roster, and names you hid or renamed stay so when a meeting is processed again. An imported file no longer says every line is you.
+- **Your transcript corrections are kept when a meeting is processed again,** and you are told about any that no longer fit.
+- **Meeting text, audio and keys never follow a redirect** from an AI provider's address to another one, so lockdown holds.
+- Notes the AI provider cut short are asked for again with more room, and say so if they are still short.
+- Setup opens System Settings when the microphone was denied, and says "Not granted yet" instead of a code word. Deleting an action item asks first. A long title is shortened, not replaced. Hindi titles no longer make an export name too long for macOS.
+- **Long calls are ready sooner.** Matching lines to people looked your name up again for every line and every speaker mark: over a minute of work for a 35-minute call, now under a second.
+- **Fewer lines with the wrong name.** A short word the speech model times late goes to whoever was just heard, never to a second copy of you under your full name. Your own voice coming back through someone's loudspeaker stays yours. A call's first line starts when it was said, not at 00:00.
+- **Better notes with no AI provider.** Quick notes now open with what was decided, what was turned down, who does what by when, and what is still open. They catch Hindi and Hindi-English promises ("likh dungi", "भेजूंगा"), days said in Hindi, and speech written down without full stops. Still picked from what was said, with no download and nothing leaving the Mac.
+- **Who said what, from the call app's own tiles.** Cora now reads the speaking mark on each participant's tile in Slack huddles, Google Meet, Microsoft Teams and Zoom, in the desktop apps and in the browser (Safari included). Teams meeting windows used to be skipped.
+- Slack and other Electron or Chromium apps now expose their tiles from the first call: Cora asked for them so often that they never switched on.
+- If Cora ever crashes, recording stops and its background service ends with it. Before, the recorder could go on with no app on screen, and the leftover service kept Cora from starting again.
+- **Names keep up on a busy Mac.** During a call Cora reads only the app the call is in, reads just the part of the window that shows the people when reading all of it is slow, and gives the call app time in between.
+- **Long calls stay light.** A caption now draws one line instead of every line since the call began, and the meeting page rebuilds only what changed.
+- **What others said stays in step with you.** When a busy Mac dropped a moment of the call's sound, or macOS sent none, everything after it moved earlier: by the end of a 35-minute call, almost 8 minutes. Lines then went to whoever was speaking at the wrong time. Missing sound is now kept as silence, and sound the Mac cannot save yet waits its turn.
+- **Light when your Mac needs it.** While macOS slows the processor, the Mac is hot, or the battery is low (20%, or 10% while charging), captions made on this Mac stop, free their memory and say why; they return after a minute of calm. The recording goes on, and transcription and notes on this Mac use two cores.
+- Recording starts before captions load, says so if a slow Mac cannot start it within 8 seconds, and gets a minute instead of 15 seconds to finish its file.
+- On Macs that captions are too heavy for, they are greyed out, with the reason.
+- **The live transcript shows the latest lines, earlier ones on request.** Memory no longer climbs by hundreds of MB over a call of several hours.
+- **Reading names from a browser call costs far less.** The script that reads the call page is prepared once, not for every look.
+- **Updates must come from the same signer.** Cora refuses an update that is not signed with the certificate it was itself signed with.
+- **Local processing contacts no one.** The list of people in Notion now refreshes with your Tasks, not after each meeting.
+- The Slack huddle check asks a quarter of the questions it did, and runs less often while recording.
+- A recording whose audio cannot be read now says so. Before, it stayed on "Processing…" for good and kept Cora reloading the meeting list every 3 seconds.
+- English spoken with an Indian accent is no longer sometimes written in Hindi letters.
+- People talking over each other are tracked separately, and a turn ends when its mark goes away; before, silence kept crediting the last speaker.
+- Speaker turns are lined up with the audio file's own start instead of the watcher's.
+- Call apps light a tile a moment after the voice. Cora measures that delay from each recording's own audio and corrects it.
+- The mic and call tracks now decide whether it was you, and the tiles decide which other person it was. When the call plays through your speakers into the mic, those turns are no longer written as yours if someone else's tile was lit.
+- Two people marked for about the same time stay "Participant" rather than a guess.
+- With the call on loudspeakers, the mic hears the other side too; Cora now recognises that echo instead of writing their words as yours.
+- On-device transcription cuts the audio where the speaker changes, so one line no longer holds two people's words. Interjections under a second stay in the line around them.
+- **Intel Macs.** Cora runs on Intel as well as Apple Silicon, from the same install command, with its own download and its own updates. Speech and notes both run on the Mac. See docs/INTEL.md for what differs.
+- **Smaller, multilingual speech models** on both chips: Nemotron 3.5 (new default, 0.5 GB, about 30 languages including Hindi), Cohere Transcribe 2 Nano, Qwen3-ASR 0.6B and Whisper large-v3 turbo. A model you already use is kept.
+- **Permissions are asked for, not looked for.** Cora asks for Microphone, Screen Recording and Accessibility one after the other and carries on as soon as each is granted.
+- Running Cora no longer changes files inside the app, which could make macOS forget its permissions.
+- **Notes with the AI provider you connect**: Gemini, Groq, OpenAI, Anthropic, OpenRouter or your own endpoint. Cloud used to assume Gemini. Cora asks once when you connect one, and says what will be sent; setup offers them all.
+- **Echo fixed at its source**: the call's track starts up to a second after the mic's, and Cora ignored that when comparing and mixing them, so the end of what others said could count as you. Both tracks now share one clock, for old recordings too.
+- **Pick the speech engine** in setup, Settings or the recording bar's ⋯ menu: a model on this Mac, Gemini, Groq or OpenAI. Speech and notes can use different providers.
+- **Works with no key and one small model.** The speech model is the only thing Cora downloads by itself. Without an AI provider or a notes model, quick notes pick action items, decisions, questions and topics from the transcript in moments. A notes model already on your Mac is still used.
+- **Much lighter on your Mac.** Live captions use half the memory and skip the loudspeakers' echo; transcription runs at low priority with fewer threads and gives all its memory back; Cora's window and recording bar take no memory while they are not in use; nothing animates out of sight. During a call, macOS no longer draws screen frames for the recorder, the recording bar no longer blurs what is behind it, and the meeting list is not reloaded every three seconds.
+- **Fixed: a recording processed while another call was live always failed** and stayed on "Needs diarization". It now processes, a failure of any kind shows with Retry, a meeting that was never processed has a Process button, and the reason is in Cora's log.
+- The classic look is restyled: clearer type, spacing, cards and controls, labelled filters and a proper heading order.
+- **A new look**: ink on white (and a true dark), one icon set, meetings grouped by day, grouped Settings and plainer words. Red now only means recording. Setup, the recording bar and the call prompt match.
+- **Who spoke when**: a meeting opens with each speaker's turns across the call, in the color their name has in the transcript. Click it to jump there.
+- **Faster and lighter**: notes arrive sooner after a call (audio cleanup is about 4x faster on Intel; small AI steps no longer overthink), and the speech model's memory, about 1 GB, is given back after each transcript.
+- **Live captions with names** under the recording bar, one click away: a streaming model on this Mac, about 30 languages including Hindi, on Intel and Apple Silicon (16 GB of memory or more). Turned on during a call, they start within seconds, without a pause.
+- Installing with the one-line command or `make setup` also downloads the speech model (0.5 GB), so transcription and live captions are ready before the first call. `--no-model` skips it.
+- Local models can be downloaded in the Intel app: the download library was missing from it.
+- The recording bar can be shrunk or hidden; the menu bar icon brings it back.
+- Export has its own button at the top of a meeting.
+- MCP: the Claude Code setup command works for an app in a folder with spaces, and a tool that cannot answer says why.
+- `npm test` works on Node 22 and newer.
+
 ## 1.0.1 — 2026-11-26
 
 - **The new look is now the default.** Cora opens in it after updating (and after setup on a new install). Anyone who chose the classic look keeps it; to go back: Settings › Appearance › Back to the classic look.

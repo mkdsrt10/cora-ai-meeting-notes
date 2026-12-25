@@ -1,6 +1,7 @@
 """Settings, credentials, onboarding, models, vocabulary memory, MCP config."""
 from __future__ import annotations
 import datetime as dt
+import shlex
 import shutil
 from pathlib import Path
 
@@ -21,10 +22,11 @@ def get_api_settings(req, path: str, query: dict) -> None:
 
 @route("GET", '/api/onboarding/status')
 def get_api_onboarding_status(req, path: str, query: dict) -> None:
+    status = credentials.get_public_status()
     return req.send_json({
         "complete": bool(db.get_setting("onboarding_complete", False)),
-        "has_api_key": credentials.is_available(),
-        "credentials": credentials.get_public_status(),
+        "has_api_key": bool(status.get("is_configured")),   # the window waits for this answer: no AI library is loaded for it
+        "credentials": status,
         "self_name": db.get_setting("pending_self_name") or (db.get_person(db.get_self_person_id() or "") or {}).get("name"),
         "profession": db.get_setting("profession"),
         "ffmpeg_ok": shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None,
@@ -69,7 +71,7 @@ def get_api_mcp_config(req, path: str, query: dict) -> None:
     return req.send_json({
         "claude_desktop_config": claude_config,
         "cursor_config": cursor_config,
-        "claude_code_command": f"claude mcp add cora {py_bin} {mcp_script}",
+        "claude_code_command": f"claude mcp add cora -- {shlex.quote(py_bin)} {shlex.quote(mcp_script)}",
         "mcp_script_path": mcp_script,
         "python_bin": py_bin,
     })
@@ -258,13 +260,14 @@ def post_api_credentials_save(req, path: str, body: dict) -> None:
     asr_model = str(body.get("asr_model") or "").strip()
     if asr_model and provider in credentials.OPENAI_COMPATIBLE_PRESETS:
         db.set_setting("openai_asr_model", asr_model)
+        db.set_setting("openai_asr_model_for", provider)
 
     return req.send_json({"ok": True, "credentials": credentials.get_public_status()})
 
 
 @route("POST", '/api/onboarding/name')
 def post_api_onboarding_name(req, path: str, body: dict) -> None:
-    name = str(body.get("name", "")).strip()
+    name = " ".join(str(body.get("name", "")).split())[:120]
     if not name:
         raise ValueError("Name is empty")
     db.set_setting("pending_self_name", name)
@@ -354,6 +357,14 @@ def _text_up_to(key: str, limit: int):
     return validate
 
 
+def _validate_upload_url(value):
+    """Where a log bundle may be sent: https only, blank for nowhere."""
+    value = value.strip() if isinstance(value, str) else None
+    if value is None or (value and not value.lower().startswith("https://")):
+        raise ValueError("The log upload address must start with https://")
+    return value
+
+
 def _whole_number_at_least(key: str, minimum: int):
     def validate(value):
         if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
@@ -376,6 +387,7 @@ _VALIDATORS = {
     "ui_shell": _one_of("ui_shell", ("classic", "v2")),
     "ui_theme": _one_of("ui_theme", ("system", "light", "dark")),
     "microphone": _validate_microphone,
+    "log_upload_url": _validate_upload_url,
     "beta_display_name": _validate_display_name,
     "share_usage": _true_or_false("share_usage"),
     # Menu bar mode (src/main/menu-bar.js): the user's open-at-login choice
@@ -402,9 +414,10 @@ def get_api_audio_devices(req, path: str, query: dict) -> None:
 @route('GET', '/api/processing')
 def get_api_processing(req, path: str, query: dict) -> None:
     import processing
-    hardware = processing.hardware()
-    return req.send_json(dict(preferences=processing.preferences(), hardware=hardware,
-                              recommendation=processing.recommend(hardware),
+    hardware, connected = processing.hardware(), processing.provider_connected()
+    return req.send_json(dict(preferences=processing.in_effect(), notes_are_quick=processing.notes_are_quick(),
+                              provider_connected=connected, hardware=hardware, cloud_defaults=processing.cloud_defaults(),
+                              recommendation=processing.recommend(hardware, connected=connected),
                               templates=[dict(id=k, name=v[0], description=v[1]) for k, v in processing.TEMPLATES.items()],
                               live=processing.live_choices()))
 

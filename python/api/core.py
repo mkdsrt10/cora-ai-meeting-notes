@@ -89,6 +89,11 @@ LOCAL_LLM_MODELS = [
 ]
 
 
+def local_llm_models() -> list[dict[str, Any]]:
+    from pipeline import local_engine
+    return LOCAL_LLM_MODELS if local_engine.backend() == local_engine.MLX else local_engine.CPU_LLM_MODELS
+
+
 def _hf_cache_has(repo_id: str) -> bool:
     """Whether repo_id has real, usable weights cached locally — not just an
     empty/interrupted cache directory. See pipeline.config.model_ready."""
@@ -156,6 +161,7 @@ def available_models() -> dict[str, Any]:
     """What's already on disk vs. what would need a first-time download, so
     onboarding can show real state instead of guessing."""
     import local_meeting_pipeline
+    from pipeline import config, local_engine
     whisper_options = [
         {
             "id": str(model["path"]),
@@ -163,8 +169,11 @@ def available_models() -> dict[str, Any]:
             "already_downloaded": True,
             "tradeoff": model.get("tradeoff", "Local model configured in config.json (local_whisper_models)."),
         }
-        for model in local_meeting_pipeline.local_whisper_models()
+        for model in local_meeting_pipeline.local_whisper_models() if local_engine.speech_runs_here(str(model["path"]))
     ]
+    whisper_options += [{**m, "already_downloaded": _hf_cache_has(m["id"])} for m in local_engine.COMPACT]
+    if local_engine.backend() == local_engine.CPU:  # the rest are MLX
+        return _models_payload(whisper_options, config.resolve_llm_model())
     whisper_options.append({
         "id": "mlx-community/whisper-small-mlx",
         "label": "Public Whisper (small)",
@@ -179,7 +188,7 @@ def available_models() -> dict[str, Any]:
     })
     whisper_options.append({
         "id": "mayank-dubey-ai/tara-mlx",
-        "label": "Tara (public fine-tune, recommended)",
+        "label": "Tara (public fine-tune, best for Hinglish)",
         "already_downloaded": _hf_cache_has("mayank-dubey-ai/tara-mlx"),
         "tradeoff": "Full Whisper-large-v3 decoder (32 layers) fine-tuned on Hindi-English speech — the most accurate and loop-resistant option, at the cost of slower transcription than the turbo fine-tune above. See docs/RESEARCH.md on decoder depth.",
     })
@@ -189,15 +198,21 @@ def available_models() -> dict[str, Any]:
         "already_downloaded": _hf_cache_has("mlx-community/whisper-large-v3-mlx"),
         "tradeoff": "Full-size, non-fine-tuned 32-layer decoder (~3.2GB, fp16) — best general accuracy if your meetings aren't Hindi-English specific. Slower than the turbo or quantized options above; best on 32GB+ Macs.",
     })
-    liquid_options = [
+    return _models_payload(whisper_options, config.resolve_llm_model())
+
+
+def _models_payload(whisper_options: list[dict[str, Any]], selected_llm: str) -> dict[str, Any]:
+    from pipeline import config
+    liquid_options = [{"id": config.QUICK_NOTES, "label": "Quick notes", "already_downloaded": True, "built_in": True,
+                       "tradeoff": "Instant, no AI and no download: action items, decisions and topics picked from the transcript."}] + [
         {**model, "already_downloaded": _hf_cache_has(model["id"])}
-        for model in LOCAL_LLM_MODELS
+        for model in local_llm_models()
     ]
     return {
         "whisper_options": whisper_options,
         "liquid_options": liquid_options,
-        "selected_liquid_model": db.get_setting("liquid_model", LOCAL_LLM_MODELS[0]["id"]),
-        "note": "Download a model ahead of time from here, or from the startup prompt — otherwise it downloads automatically the first time you process a recording.",
+        "selected_liquid_model": selected_llm,
+        "note": "The speech model downloads by itself the first time it is needed. A notes model is optional and only downloads when you ask.",
     }
 
 

@@ -4,9 +4,10 @@ import datetime as dt
 import json
 import re
 import time
+import traceback
+from pathlib import Path
 
 from api.router import route
-from diarization import LATEST_AUDIO_MODEL
 from diarization import atomic_json
 from diarization import diarize as gemini_diarize
 from diarization import speaker_profiles
@@ -16,7 +17,7 @@ import json
 import re
 import time
 from api.core import archetypes, RECORDINGS, current_self_name, safe_folder
-from api.views import participant_capture_payload, PENDING_TITLES, dashboard_payload, key_phrases_payload, live_transcript_payload, participants_payload, pending_recording_item, recording_item
+from api.views import is_placeholder, participant_capture_payload, dashboard_payload, key_phrases_payload, live_transcript_payload, snips_payload, participants_payload, pending_recording_item, recording_item
 
 
 @route("GET", '/api/recording/summary-formats')
@@ -37,6 +38,11 @@ def get_api_dashboard(req, path: str, query: dict) -> None:
     return req.send_json(dashboard_payload())
 
 
+@route("GET", '/api/recordings/unfinished')
+def get_api_recordings_unfinished(req, path: str, query: dict) -> None:
+    return req.send_json({"ids": db.unfinished_runs(), "pending": db.pending_recordings()})
+
+
 @route("GET", '/api/recording')
 def get_api_recording(req, path: str, query: dict) -> None:
     rec_id = query.get("id", [""])[0]
@@ -53,11 +59,12 @@ def get_api_recording(req, path: str, query: dict) -> None:
         if fallback:
             rec_id = fallback["id"]
             rec_data = fallback
-    if rec_data and rec_data.get("status") in PENDING_TITLES:
+    if rec_data and is_placeholder(rec_data):
         item = pending_recording_item(rec_data)
         item["notes"] = db.get_notes(rec_id)
         item["available_summary_formats"] = []
         item["live_transcript"] = live_transcript_payload(rec_id)
+        item["snips"] = snips_payload(rec_id)
         item["participants"] = participants_payload(rec_id, None)
         item["participant_capture"] = participant_capture_payload(rec_id, None)
         item["key_phrases"] = key_phrases_payload(rec_id)
@@ -66,6 +73,7 @@ def get_api_recording(req, path: str, query: dict) -> None:
     folder = safe_folder(rec_id)
     detailed_item = recording_item(folder, detailed=True)
     detailed_item["live_transcript"] = live_transcript_payload(rec_id)
+    detailed_item["snips"] = snips_payload(rec_id)
     detailed_item["participants"] = participants_payload(rec_id, folder)
     detailed_item["participant_capture"] = participant_capture_payload(rec_id, folder)
     detailed_item["key_phrases"] = key_phrases_payload(rec_id)
@@ -194,6 +202,8 @@ def post_api_folders(req, path: str, body: dict) -> None:
     if not name:
         raise ValueError("Folder name is empty")
     folder_id = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or dt.datetime.now().strftime("f%Y%m%d%H%M%S%f")
+    if any(f["id"] == folder_id and f["name"] != name for f in db.get_folders()):   # "Ops" and "Ops!" are two folders
+        folder_id += dt.datetime.now().strftime("_%H%M%S%f")
     db.create_folder(folder_id, name, dt.datetime.now().astimezone().isoformat())
     return req.send_json({"ok": True, "folder": {"id": folder_id, "name": name}}, 201)
 
@@ -210,7 +220,7 @@ def post_api_folders_delete(req, path: str, body: dict) -> None:
 @route("POST", '/api/recording/title')
 def post_api_recording_title(req, path: str, body: dict) -> None:
     rec_id = str(body.get("id", "")).strip()
-    new_title = str(body.get("title", "")).strip()
+    new_title = str(body.get("title", "")).strip()[:200]
     if not rec_id:
         raise ValueError("Recording ID is required")
     if not new_title:
@@ -319,10 +329,24 @@ def post_api_process_recording(req, path: str, body: dict) -> None:
     except Exception as exc:
         from api.processing_errors import classify
         status, payload = classify(exc)
-        print(f"[process-recording] failed: {type(exc).__name__} -> {payload['code']}", flush=True)
+        at = traceback.extract_tb(exc.__traceback__)[-1]  # where, never the message: it can quote a meeting
+        print(f"[process-recording] failed: {type(exc).__name__} at {Path(at.filename).name}:{at.lineno} -> {payload['code']}", flush=True)
+        _show_failure(str(body.get("id", "")), payload)
         return req.send_json(payload, status)
     finally:
         audio_pruning.trigger()  # every Processing queue job ends here, ok or not
+
+
+def _show_failure(rec_id: str, payload: dict) -> None:
+    """The pipeline stores its own failures; one from before it started would
+    otherwise leave the Recording looking merely unprocessed."""
+    try:
+        record = db.get_recording(rec_id) or db.get_recording_by_live_id(rec_id)
+        if record and payload["code"] != "busy" and not record.get("diarization") and record.get("status") != "failed":
+            db.set_processing_failure(record["id"], {"code": payload["code"], "message": payload["error"],
+                                                     "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
+    except Exception as exc:  # noqa: BLE001 - the answer to the queue matters more
+        print(f"[process-recording] failure not stored: {type(exc).__name__}", flush=True)
 
 
 def _process_recording(req, path: str, body: dict) -> None:
@@ -338,6 +362,19 @@ def _process_recording(req, path: str, body: dict) -> None:
         folder = safe_folder(rec_id)
     except (ValueError, FileNotFoundError):
         raise NoAudioError() from None
+    import active_runs
+    with active_runs.running(folder.name):  # shown as Processing at once; a second click is refused
+        # Taken up at the next start if Cora quits meanwhile. Not a run with choices of its own: it
+        # would be repeated with the usual ones, which may send to a provider this one did not.
+        if path == "/api/process-recording" and not body.get("engine") and "processing" not in body:
+            db.mark_run(folder.name, started=True)
+        try:
+            return _run_processing(req, path, body, folder)
+        finally:
+            db.clear_run(folder.name)
+
+
+def _run_processing(req, path: str, body: dict, folder: Path) -> None:
     engine = str(body.get("engine", "")).lower()
     # The legacy whole-file Gemini diarization runs only on an explicit,
     # per-request ask. The Settings "Transcription engine" choice is handled
@@ -369,10 +406,11 @@ def _process_recording(req, path: str, body: dict) -> None:
             "engine": "local_mlx_hinglish"
         })
     else:
-        result = gemini_diarize(folder, model=LATEST_AUDIO_MODEL)
+        import processing
+        with processing.scope(processing.resolve()):   # one at a time, like every other run
+            result = gemini_diarize(folder)
         return req.send_json({"ok": True, "recording_id": folder.name, "diarization": result,
                               "speaker_profiles": speaker_profiles(result)})
-
 
 @route("POST", '/api/recording/key-phrase')
 def post_api_recording_key_phrase(req, path: str, body: dict) -> None:
@@ -428,6 +466,23 @@ def post_api_recording_notes(req, path: str, body: dict) -> None:
     if text.strip():
         import local_meeting_pipeline
         local_meeting_pipeline.learn_from_transcript(text, source="notes")
+    return req.send_json({"ok": True})
+
+
+@route("POST", '/api/recording/delete')
+def post_api_recording_delete(req, path: str, body: dict) -> None:
+    import deletion
+    deletion.delete_meeting(str(body.get("id", "")))
+    return req.send_json({"ok": True})
+
+
+@route("POST", '/api/recording/snip/delete')
+def post_api_recording_snip_delete(req, path: str, body: dict) -> None:
+    import snips
+    rec_id = str(body.get("id", ""))
+    if not db.get_recording(rec_id):
+        raise FileNotFoundError(rec_id)
+    snips.delete(rec_id, str(body.get("image", "")))
     return req.send_json({"ok": True})
 
 

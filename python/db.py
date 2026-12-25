@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import datetime
+import glob
 import sqlite3
 import json
 import time
@@ -9,10 +11,20 @@ import paths
 
 DB_PATH = paths.DB_PATH
 
+class _Connection(sqlite3.Connection):
+    """`with get_db() as conn:` commits or rolls back, then closes. sqlite3 alone leaves it open."""
+
+    def __exit__(self, *exc):
+        try:
+            return super().__exit__(*exc)
+        finally:
+            self.close()
+
+
 def get_db():
     if not DB_PATH.parent.exists():  # fresh install: create the private data dir first
         paths.ensure_data_dir()
-    conn = sqlite3.connect(DB_PATH, timeout=10.0)
+    conn = sqlite3.connect(DB_PATH, timeout=10.0, factory=_Connection)
     conn.row_factory = sqlite3.Row
     # WAL instead of the default rollback-journal mode: readers (the UI's
     # 2-4s polling) no longer block behind a writer (the archive/batch
@@ -20,7 +32,16 @@ def get_db():
     # writer-vs-writer still serializes. A no-op after the first call since
     # WAL is a persistent per-database-file setting, not per-connection.
     conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA secure_delete=ON")  # what is deleted is overwritten, not only unlinked
     return conn
+
+def hold_open():
+    """For the service: closing the last connection makes SQLite fold its log into the file, which costs more than
+    most requests. One that stays open and idle spares every request that. Keep the result."""
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+    return conn
+
 
 def init_db():
     with get_db() as conn:
@@ -296,6 +317,36 @@ def set_setting(key, value):
         conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, json.dumps(value)))
         conn.commit()
 
+# Runs that were cut off: a mark goes in when a Recording is archived for processing or its processing
+# starts, and out when the run ends, well or not. What is left at the next start was cut off by a quit
+# or a crash. The number counts starts, so a run that takes Cora down with it is not repeated for ever.
+_RUN = "unfinished_run:"
+MAX_RUN_STARTS = 3
+
+
+def mark_run(recording_id, started=False):
+    with get_db() as conn:
+        conn.execute("INSERT INTO settings (key, value) VALUES (?, ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + excluded.value",
+                     (_RUN + recording_id, int(started)))
+        conn.commit()
+
+
+def clear_run(recording_id):
+    with get_db() as conn:
+        conn.execute("DELETE FROM settings WHERE key = ?", (_RUN + recording_id,))
+        conn.commit()
+
+
+def unfinished_runs():
+    """Archived Recordings, oldest first, whose processing was cut off before it had a transcript."""
+    with get_db() as conn:
+        return [r["id"] for r in conn.execute(
+            "SELECT r.id FROM settings s JOIN recordings r ON s.key = ? || r.id "
+            "WHERE CAST(s.value AS INTEGER) < ? AND r.folder_path != '' "
+            "AND COALESCE(r.diarization, '') IN ('', '{}', 'null') ORDER BY r.recorded_at", (_RUN, MAX_RUN_STARTS))]
+
+
 def create_pending_recording(recording_id, source_stem, recorded_at, status, archetype=None, meeting_tool=None, continues_recording_id=None):
     """A live placeholder row, created the instant recording starts — before
     any folder/audio file exists. metadata carries source_stem so the
@@ -328,6 +379,13 @@ def get_pending_recording(source_stem):
             return d
         return None
 
+def pending_recordings():
+    """Every live row, also one being added to a meeting, which the meeting list leaves out."""
+    with get_db() as conn:
+        return [{"id": r["id"], "analysis_stage": r["status"]} for r in conn.execute(
+            "SELECT id, status FROM recordings WHERE status IN ('recording', 'paused', 'processing')")]
+
+
 def set_pending_recording_status(recording_id, status):
     with get_db() as conn:
         conn.execute("UPDATE recordings SET status = ? WHERE id = ?", (status, recording_id))
@@ -354,7 +412,71 @@ def set_processing_failure(recording_id, failure=None):
             meta.pop("processing_failure", None)
             status = None if row["status"] == "failed" else row["status"]
         conn.execute("UPDATE recordings SET metadata = ?, status = ? WHERE id = ?", (json.dumps(meta), status, recording_id))
+        if failure and meta.get("continues_recording_id"):
+            _tell_parent(conn, meta["continues_recording_id"], recording_id, failure)
         conn.commit()
+
+
+def _tell_parent(conn, parent_id, child_id, failure):
+    """An addition to a meeting has no row of its own in the list: without this its meeting would say
+    "Processing the added audio…" for good, and nobody could try the addition again."""
+    row = conn.execute("SELECT id, metadata FROM recordings WHERE id = ? OR (folder_path != '' AND json_extract(metadata, '$.live_recording_id') = ?)",
+                       (parent_id, parent_id)).fetchone()
+    if not row:
+        return
+    meta = json.loads(row["metadata"]) if row["metadata"] else {}
+    for key in ("continuation_status", "continuation_started_at", "continuation_child_id"):
+        meta.pop(key, None)
+    meta.setdefault("continuation_failures", {})[child_id] = {k: failure.get(k) for k in ("code", "message")}
+    conn.execute("UPDATE recordings SET metadata = ? WHERE id = ?", (json.dumps(meta), row["id"]))
+
+
+def additions_of(recording_ids):
+    """Recordings waiting to be merged into one of these: being made, processed, or failed."""
+    marks = ",".join("?" * len(recording_ids))
+    with get_db() as conn:
+        return [r["id"] for r in conn.execute(
+            f"SELECT id FROM recordings WHERE json_extract(metadata, '$.continues_recording_id') IN ({marks})", list(recording_ids))]
+
+
+UNREADABLE = "The audio of this recording could not be read, so there is nothing to transcribe."
+
+
+NO_SOUND = "This recording ended before any sound was saved, so there is nothing to transcribe."
+
+
+def set_audio_unreadable(recording_id, empty=False):
+    """The recorder left no usable file: the placeholder row ends as failed, or it
+    would say "Processing…" and keep the window reloading for good."""
+    set_processing_failure(recording_id, {"code": "no_audio" if empty else "corrupted_audio", "message": NO_SOUND if empty else UNREADABLE,
+                                          "at": datetime.datetime.now(datetime.timezone.utc).isoformat()})
+
+
+def end_unreadable_recordings(inbox):
+    """At start: rows left on "processing" though their file was set aside as unreadable, and rows a
+    crash left without any file, an hour old or more (a recording just begun has no file yet)."""
+    with get_db() as conn:
+        waiting = [(r["id"], r["status"], r["recorded_at"]) for r in conn.execute(
+            "SELECT id, status, recorded_at FROM recordings WHERE status IN ('processing', 'recording', 'paused') AND folder_path = ''")]
+    ended = 0
+    for recording_id, status, recorded_at in waiting:
+        name = glob.escape(recording_id)
+        if any(p.suffix.lower() not in (".json", ".jsonl", ".txt", ".log") for p in inbox.glob(f"{name}.*")):
+            continue
+        aside = list(inbox.glob(f".{name}.*.corrupted"))
+        if not (aside and status == "processing") and not _older_than_an_hour(recorded_at):
+            continue
+        set_audio_unreadable(recording_id, empty=not any(p.stat().st_size for p in aside))
+        ended += 1
+    return ended
+
+
+def _older_than_an_hour(recorded_at):
+    try:
+        then = datetime.datetime.fromisoformat(str(recorded_at).replace("Z", "+00:00")).astimezone()
+    except ValueError:
+        return False
+    return (datetime.datetime.now().astimezone() - then).total_seconds() > 3600
 
 
 def set_continuation_status(recording_id, status, child_id=None):
@@ -382,6 +504,8 @@ def set_continuation_status(recording_id, status, child_id=None):
             meta.setdefault("continuation_started_at", time.strftime("%Y-%m-%dT%H:%M:%S%z"))
             if child_id:
                 meta["continuation_child_id"] = child_id
+        elif child_id:   # the user has seen that this addition failed
+            meta.get("continuation_failures", {}).pop(child_id, None)
         else:
             meta.pop("continuation_status", None)
             meta.pop("continuation_started_at", None)
@@ -769,6 +893,9 @@ def get_folders():
 def delete_folder(folder_id):
     with get_db() as conn:
         conn.execute("DELETE FROM folders WHERE id = ?", (folder_id,))
+        # Its meetings stay, unfiled: a new folder of the same name must not take them back.
+        conn.execute("UPDATE recordings SET metadata = json_remove(metadata, '$.folder_id') "
+                     "WHERE json_valid(metadata) AND json_extract(metadata, '$.folder_id') = ?", (folder_id,))
         conn.commit()
 
 init_db()

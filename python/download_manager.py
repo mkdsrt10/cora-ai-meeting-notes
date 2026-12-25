@@ -52,8 +52,10 @@ def _downloaded_bytes(repo_id: str) -> int:
 
 def _repo_total_bytes(repo_id: str) -> int:
     from huggingface_hub import HfApi
+    from pipeline.local_engine import download_patterns
     info = HfApi().model_info(repo_id, files_metadata=True)
-    return sum((s.size or 0) for s in (info.siblings or []) if s.size)
+    wanted = download_patterns(repo_id)
+    return sum(s.size for s in (info.siblings or []) if s.size and (wanted is None or s.rfilename in wanted))
 
 
 def start(repo_id: str) -> dict[str, Any]:
@@ -79,8 +81,9 @@ def _report(repo_id: str, started: float, outcome: str) -> None:
     """One model_downloaded Usage event per finished download. The model id
     is a public Hugging Face repo name; no path, no error text."""
     try:
+        from pipeline.local_engine import is_compact
         _record("model_downloaded", {
-            "kind": "whisper" if "whisper" in repo_id.lower() else "text",
+            "kind": "whisper" if "whisper" in repo_id.lower() or is_compact(repo_id) else "text",  # speech or notes
             "model": repo_id,
             "size_mb": round(_downloaded_bytes(repo_id) / 1024**2, 1),
             "seconds": round(time.time() - started, 1),
@@ -92,6 +95,7 @@ def _report(repo_id: str, started: float, outcome: str) -> None:
 
 def _run(repo_id: str) -> None:
     from huggingface_hub import snapshot_download
+    from pipeline.local_engine import download_patterns
 
     started = time.time()
     stop = threading.Event()
@@ -110,7 +114,8 @@ def _run(repo_id: str) -> None:
             # download itself — progress just won't have a known total.
             print(f"[download_manager] Could not fetch size for {repo_id}: {exc}", flush=True)
         poller.start()
-        snapshot_download(repo_id=repo_id)
+        wanted = download_patterns(repo_id)
+        snapshot_download(repo_id=repo_id, **({"allow_patterns": wanted} if wanted else {}))
         stop.set()
         poller.join(timeout=2)
         _report(repo_id, started, "ok")  # before "done": a poller seeing done sees the event too

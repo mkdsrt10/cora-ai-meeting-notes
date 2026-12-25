@@ -10,7 +10,11 @@ permissions:
 
 jobs:
   lint-test:
-    runs-on: macos-14
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]  # Apple Silicon, Intel
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -19,16 +23,53 @@ jobs:
           node-version: 22
           cache: npm
       - run: uv sync --frozen --group dev
+        if: runner.arch == 'ARM64'
+      # cryptography has no Intel wheel: built against our own OpenSSL, as in scripts/bootstrap.sh.
+      - name: uv sync (Intel)
+        if: runner.arch == 'X64'
+        run: |
+          command -v cargo >/dev/null || brew install rust
+          ./scripts/build-openssl.sh
+          OPENSSL_DIR="$PWD/build/x64/openssl" OPENSSL_STATIC=1 uv sync --frozen --group dev
       - run: npm ci
       - name: Lint
         run: |
           uv run ruff check python plugins tools tests
           npx eslint src
           node scripts/lint-ui.js
-      - name: Test
-        run: uv run pytest -m "not mlx"
+      # Before the tests: tests/test_call_tiles.py runs the built speaker-watch.
       - name: Build native helpers
         run: make build-native
+      - name: Test
+        run: |
+          uv run pytest -m "not mlx"
+          npm run --silent test:js
+
+  # The app people download, built and started on each chip. The images are kept a few days for trying out.
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, chip: arm64 }
+          - { os: macos-15-intel, chip: x64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: command -v cargo >/dev/null || brew install rust
+      - run: ./scripts/build-app.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cora-${{ matrix.chip }}
+          path: |
+            dist/*.dmg
+            dist/*.DMG
+            dist/*.sha256
+          retention-days: 5
 
   secrets:
     runs-on: ubuntu-latest

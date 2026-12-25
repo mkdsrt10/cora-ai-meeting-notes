@@ -22,8 +22,8 @@ def levels(rec):
     (18, "arm64", "local_light", {"local_light": "recommended", "local_thorough": "warn", "cloud": "ok"}),
     (24, "arm64", "local_thorough", {"local_light": "ok", "local_thorough": "recommended", "cloud": "ok"}),
     (64, "arm64", "local_thorough", {"local_light": "ok", "local_thorough": "recommended", "cloud": "ok"}),
-    (64, "x86_64", "cloud", {"local_light": "blocked", "local_thorough": "blocked", "cloud": "recommended"}),
-    (8, "x86_64", "cloud", {"local_light": "blocked", "local_thorough": "blocked", "cloud": "recommended"}),
+    (64, "x86_64", "cloud", {"local_light": "warn", "local_thorough": "blocked", "cloud": "recommended"}),
+    (8, "x86_64", "cloud", {"local_light": "warn", "local_thorough": "blocked", "cloud": "recommended"}),
 ])
 def test_the_rule_table(gb, arch, recommended, expected):
     rec = processing.recommend(hw(gb, arch), lockdown=False)
@@ -62,6 +62,7 @@ def test_hardware_reports_the_same_recommendation(monkeypatch):
 
 @pytest.mark.parametrize("gb, mode", [(8, "cloud"), (64, "local_thorough"), (18, "local_light")])
 def test_a_team_build_defaults_to_the_recommendation(monkeypatch, gb, mode):
+    monkeypatch.setattr("credentials.get_public_status", lambda: {"presets": {"gemini": {"configured": True}}})  # not this machine's keys
     db.init_db()
     monkeypatch.setattr(db, "get_setting", lambda key, default=None: default)
     monkeypatch.setattr(processing, "_config", lambda: {"default_processing_mode": "recommended"})
@@ -70,6 +71,7 @@ def test_a_team_build_defaults_to_the_recommendation(monkeypatch, gb, mode):
 
 
 def test_the_processing_api_carries_the_recommendation(monkeypatch):
+    monkeypatch.setattr("credentials.get_public_status", lambda: {"presets": {"gemini": {"configured": True}}})  # not this machine's keys
     from api.routes import settings as routes
     monkeypatch.setattr(processing, "hardware", lambda: hw(8))
 
@@ -80,3 +82,20 @@ def test_the_processing_api_carries_the_recommendation(monkeypatch):
     routes.get_api_processing(req, "", {})
     assert req.body["recommendation"]["recommended_mode"] == "cloud"
     assert req.body["recommendation"]["modes"]["local_thorough"]["level"] == "blocked"
+
+
+def test_nothing_connected_means_transcripts_and_notes_on_this_mac(monkeypatch):
+    """With no AI provider set up, no page and no default selects Cloud."""
+    import credentials
+    import db
+    for arch in ("x86_64", "arm64"):
+        for gb in (0, 8, 16, 64):
+            rec = processing.recommend(hw(gb, arch), lockdown=False, connected=False)
+            assert rec["recommended_mode"].startswith("local"), (arch, gb)
+    monkeypatch.setattr(credentials, "get_public_status", lambda: {"presets": {"gemini": {"configured": False}}})
+    monkeypatch.setattr(db, "get_setting", lambda key, default=None:
+                        {"mode": "cloud", "transcription": "gemini", "provider": "gemini"} if key == "processing_preferences" else default)
+    shown = processing.in_effect()
+    assert (shown["mode"], shown["transcription"], shown["provider"]) == ("local_light", "local", "local_mlx")
+    monkeypatch.setattr(credentials, "get_public_status", lambda: {"presets": {"gemini": {"configured": True}}})
+    assert processing.in_effect()["mode"] == "cloud"

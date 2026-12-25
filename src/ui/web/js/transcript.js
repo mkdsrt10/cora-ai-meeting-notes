@@ -40,6 +40,7 @@ function transcriptAsText(segments){
     .map(s => s.engine === 'gap' ? `[${s.start}–${s.end}] ${gapText(s)}` : `[${s.start}–${s.end}] ${s.speaker}: ${s.text}`).join('\n\n');
 }
 
+const voiceStyle = name => (window.voiceColor ? ` style="--v:${window.voiceColor(name)}"` : '');   // v2/js/voices.js
 const isShownTurn = s => s.engine === 'gap' || (s.text && s.text !== '!');
 const gapText = s => `[not transcribed: ${s.reason || 'unknown reason'}]`;
 
@@ -49,24 +50,104 @@ const gapText = s => `[not transcribed: ${s.reason || 'unknown reason'}]`;
 // topped up by live-caption IPC from main for partials between polls.
 let liveView = null;   // { id, cursor, lines: Map key -> line, loading }
 
+const LIVE_ROWS = 300;   // lines kept on the page, about ten minutes of talk: thousands cost hundreds of MB
+const liveAt = l => [l.start, l.track === 'mic' ? 0 : 1];   // in order of time, yours first
+const isAfter = (a, b) => a[0] > b[0] || (a[0] === b[0] && a[1] > b[1]);
+
 const liveKey = l => `${l.recording_id || l.chunkId}:${l.track}:${l.seg}`;
 
 function liveViewFor(id){
-  if(!liveView || liveView.id !== id) liveView = { id, cursor: 0, lines: new Map(), loading: null };
+  if(!liveView || liveView.id !== id) liveView = { id, cursor: 0, lines: new Map(), changed: new Set(), loading: null, limit: LIVE_ROWS };
   return liveView;
 }
 
+function setLiveLine(view, key, line){
+  if(line) view.lines.set(key, line); else view.lines.delete(key);
+  view.changed.add(key);
+}
+
+// Only the lines that changed are drawn, and only the latest are kept on the page
+// (the rest on request): a caption costs the same however long the call is.
 function drawLiveTranscript(view, label){
   const host = $('#notepadTranscript');
   if(!host || !liveView || liveView !== view) return;
-  const lines = [...view.lines.values()].sort((a, b) => (a.start - b.start) || (a.track === 'mic' ? -1 : 1));
-  const rows = lines.map(l => `
-      <div class="timeline-turn live-turn${l.final ? '' : ' live-partial'}"><div class="timeline-turn-head">
-        <span class="timeline-speaker">${esc(l.track === 'mic' ? 'You' : (l.speaker || 'Them'))}</span>
-        <span class="timeline-time">${fmtDuration(l.start)}</span></div>
-        <p class="timeline-text">${esc(l.text)}</p></div>`).join('');
-  const retryBtn = view.retry ? ` <button type="button" class="button secondary small" data-retry-processing="${esc(view.id)}">Retry</button>` : '';
-  host.innerHTML = `<p class="muted live-transcript-label">${esc(label)}${retryBtn}</p>${rows || '<p class="muted">Captions appear here as people speak.</p>'}`;
+  const head = `${esc(label)}${view.retry ? ` <button type="button" class="button secondary small" data-retry-processing="${esc(view.id)}">Retry</button>` : ''}`;
+  if(!view.list || view.list.parentNode !== host){   // first time, or something else was shown here
+    host.innerHTML = '';
+    view.head = document.createElement('p');
+    view.head.className = 'muted live-transcript-label';
+    view.list = document.createElement('div');
+    view.empty = document.createElement('p');
+    view.empty.className = 'muted';
+    view.empty.textContent = 'Captions appear here as people speak.';
+    view.earlier = document.createElement('button');
+    view.earlier.type = 'button';
+    view.earlier.className = 'button secondary small btn sm';
+    view.earlier.textContent = 'Show earlier lines';
+    view.earlier.onclick = () => {
+      const top = view.oldest;
+      view.limit += LIVE_ROWS;
+      view.list = null;
+      drawLiveTranscript(view, label);
+      view.rows.get(top)?.scrollIntoView();
+    };
+    host.append(view.head, view.earlier, view.list, view.empty);
+    view.rows = new Map();
+    view.cut = null;   // where the lines on the page begin, once some are left out
+    const all = [...view.lines].sort(([, a], [, b]) => isAfter(liveAt(a), liveAt(b)) ? 1 : -1);
+    const left = all.length - view.limit;
+    if(left > 0) view.cut = liveAt(all[left - 1][1]);
+    view.changed = new Set(all.slice(-view.limit).map(([key]) => key));
+    view.headShown = null;
+  }
+  if(view.headShown !== head){ view.head.innerHTML = head; view.headShown = head; }
+  for(const key of view.changed) drawLiveLine(view, key);
+  view.changed.clear();
+  while(view.rows.size > view.limit) dropOldest(view);
+  view.oldest = view.list.firstElementChild?.liveKey;
+  view.earlier.hidden = view.lines.size <= view.rows.size;
+  view.empty.hidden = view.lines.size > 0;
+}
+
+function dropOldest(view){
+  const row = view.list.firstElementChild;
+  view.cut = row.liveAt;
+  view.rows.delete(row.liveKey);
+  row.remove();
+  return row;
+}
+
+function liveRow(){
+  const make = (tag, className, ...kids) => { const el = document.createElement(tag); el.className = className; el.append(...kids); return el; };
+  const who = make('span', 'timeline-speaker'), time = make('span', 'timeline-time'), text = make('p', 'timeline-text');
+  const row = make('div', '', make('div', 'timeline-turn-head', who, time), text);
+  row.parts = { who, time, text };
+  return row;
+}
+
+function drawLiveLine(view, key){
+  const l = view.lines.get(key);
+  let row = view.rows.get(key);
+  if(!l){ row?.remove(); view.rows.delete(key); return; }
+  const at = liveAt(l);
+  if(!row){
+    if(view.cut && !isAfter(at, view.cut)) return;
+    if(view.rows.size >= view.limit && !isAfter(at, view.list.firstElementChild.liveAt)){ view.cut = at; return; }
+    // A full page reuses its oldest row: new ones all call long are memory that is slow to come back.
+    row = view.rows.size >= view.limit ? dropOldest(view) : liveRow();
+    row.liveKey = key;
+    view.rows.set(key, row);
+  }
+  const who = l.track === 'mic' ? 'You' : (l.speaker || 'Them');
+  row.className = `timeline-turn live-turn${l.final ? '' : ' live-partial'}`;
+  if(window.voiceColor) row.setAttribute('style', `--v:${window.voiceColor(who)}`);
+  row.parts.who.textContent = who;
+  row.parts.time.textContent = fmtDuration(l.start);
+  row.parts.text.textContent = l.text;
+  row.liveAt = at;   // new lines belong at the end, so look from there
+  let next = null, prev = view.list.lastElementChild;
+  while(prev && (prev === row || isAfter(prev.liveAt, at))){ if(prev !== row) next = prev; prev = prev.previousElementSibling; }
+  if(row.parentNode !== view.list || row.nextElementSibling !== next) view.list.insertBefore(row, next);
 }
 
 async function renderLiveTranscript(record, label = 'Live captions · a draft until processing finishes', retry = false){
@@ -79,7 +160,7 @@ async function renderLiveTranscript(record, label = 'Live captions · a draft un
     try{
       for(let i = 0; i < 20; i++){
         const res = await api(`/api/recording/live-transcript?id=${encodeURIComponent(record.id)}&since=${view.cursor}`);
-        res.lines.forEach(l => view.lines.set(liveKey(l), l));
+        res.lines.forEach(l => setLiveLine(view, liveKey(l), l));
         const done = res.cursor === view.cursor;
         view.cursor = res.cursor;
         if(done || !res.lines.length) break;
@@ -97,8 +178,8 @@ function liveLabel(tv){
 
 window.electronAPI?.onLiveCaption?.(c => {
   if(!liveView || !c || (c.recordingId !== liveView.id && c.chunkId !== liveView.id)) return;
-  if(c.dropped) liveView.lines.delete(liveKey(c));   // a mic echo of the other side
-  else liveView.lines.set(liveKey(c), { recording_id: c.chunkId, track: c.track, seg: c.seg, speaker: c.speaker,
+  if(c.dropped) setLiveLine(liveView, liveKey(c), null);   // a mic echo of the other side
+  else setLiveLine(liveView, liveKey(c), { recording_id: c.chunkId, track: c.track, seg: c.seg, speaker: c.speaker,
     start: c.start, end: c.end, text: c.text, final: c.final });
   const shown = selectedRecording();
   if(shown?.id === liveView.id && shown.transcript_view?.source === 'live') drawLiveTranscript(liveView, liveLabel(shown.transcript_view));
@@ -136,7 +217,7 @@ function renderCleanTranscript(record){
         <span class="timeline-speaker"></span>
         <span class="timeline-time">${esc(s.start)}–${esc(s.end)}</span></div>
         <p class="timeline-text">${esc(gapText(s))}</p></div>` : `
-      <div class="timeline-turn"><div class="timeline-turn-head">
+      <div class="timeline-turn" data-start="${esc(s.start)}"${voiceStyle(s.speaker)}><div class="timeline-turn-head">
         <span class="timeline-speaker">${esc(s.speaker)}${s.source === 'manual' ? '<span class="speaker-source">edited</span>' : ''}${s.engine === 'local' ? '<span class="engine-note">transcribed on this Mac</span>' : ''}</span>
         <span class="timeline-time">${esc(s.start)}–${esc(s.end)}</span></div>
         <p class="timeline-text">${esc(s.text)}</p></div>`).join('');

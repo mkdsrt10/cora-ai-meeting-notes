@@ -11,13 +11,13 @@ const { fakeClock } = require('./fakes');
 
 const MEET = { label: 'Google Meet', source: 'browser', url: 'https://meet.google.com/abc-defg-hij', confirmed: true, unanswered: [] };
 
-function harness({ checkOnce = async () => null, check = null, capturing = false, clock = fakeClock(), onPrompted, prompt, onCallLive } = {}) {
+function harness({ checkOnce = async () => null, check = null, capturing = false, clock = fakeClock(), onPrompted, prompt, onCallLive, paused = false } = {}) {
   const log = [];
   const shown = [];
   const started = [];
   const stopped = [];
   let watcher = null;
-  const state = { capturing };
+  const state = { capturing, paused };
   const detector = {
     checkOnce,
     // check(): { status, call }. Defaults to the checkOnce answer, found or empty.
@@ -42,6 +42,7 @@ function harness({ checkOnce = async () => null, check = null, capturing = false
     notify,
     track,
     isCapturing: () => state.capturing,
+    isPaused: () => state.paused,
     startRecording: (label) => started.push(label),
     stopRecording: (reason) => stopped.push(reason),
     clock,
@@ -84,12 +85,12 @@ test('the mic turning on asks the detector once and reports signal mic', async (
   assert.equal(h.shown.length, 1);
 });
 
-test('the mic-on check runs on the 2.5s tick budget, not the detector\'s 20s default', async () => {
+test('the mic-on check runs on the 8 s tick budget, not the detector\'s 20s default', async () => {
   const budgets = [];
   const h = harness({ check: async (o) => { budgets.push(o && o.budgetMs); return { status: 'empty', call: null, unanswered: [] }; } });
   await h.cd.onMicOn();
   assert.equal(budgets[0], TICK_BUDGET_MS);
-  assert.equal(TICK_BUDGET_MS, 2500);
+  assert.equal(TICK_BUDGET_MS, 8000);
 });
 
 test('a mic-on check that finishes after mic-off is dropped: no prompt, no follow-up', async () => {
@@ -376,13 +377,13 @@ test('follow-up: never overlaps, and a failed check keeps it going', async () =>
   assert.equal(h.shown.length, 1);
 });
 
-test('follow-up: asks with the 2.5s tick budget, and does not run while a Recording is capturing', async () => {
+test('follow-up: asks with the 8 s tick budget, and does not run while a Recording is capturing', async () => {
   const budgets = [];
   const h = harness({ check: async (o) => { budgets.push(o && o.budgetMs); return EMPTY; } });
   h.cd.start();
   await h.cd.onMicOn();
   await h.clock.advance(3000);
-  assert.equal(budgets[1], 2500);
+  assert.equal(budgets[1], TICK_BUDGET_MS);
   const c = harness({ capturing: true, check: async () => EMPTY });
   await c.cd.onMicOn();
   assert.equal(c.clock.pendingTimers(), 0);
@@ -403,4 +404,288 @@ test('onCallLive reports a Call found, recorded or not, and its end', async () =
   h.watcher().onDetected(MEET);  // a Call while capturing is still a live Call
   await h.cd.onMicOff();
   assert.deepEqual(live, [true, false, true, false]);
+});
+
+// ---- the apps macOS says use the microphone (MIC_APPS) ----
+const SLACK = ['com.tinyspeck.slackmacgap.helper'];
+const nothing = async () => ({ status: 'empty', call: null, unanswered: [] });
+
+test('Slack using the microphone is a Call at once, though its windows show nothing yet', () => {
+  const h = harness({ check: nothing });
+  h.cd.onMicApps([]);
+  h.cd.onMicApps(SLACK);
+  h.cd.onMicApps([...SLACK, 'com.google.Chrome.helper']);
+  assert.deepEqual(h.shown.map((n) => n.body), ['Slack Huddle call detected. Start recording?']);
+  assert.equal(h.log.find((l) => l.name === 'call_detected').payload.trigger, 'mic');
+});
+
+test('other call apps are named too; dictation and Granola are not calls', async () => {
+  for (const [id, label] of [['us.zoom.xos', 'Zoom'], ['com.microsoft.teams2.helper', 'Microsoft Teams'], ['com.cisco.webexmeetingsapp', 'Webex'], ['net.whatsapp.WhatsApp', 'WhatsApp'], ['com.apple.avconferenced', 'FaceTime']]) {
+    const h = harness({ check: nothing });
+    h.cd.onMicApps([id]);
+    await h.clock.advance(15000);
+    assert.match(h.shown[0].body, new RegExp(`^${label} `));
+  }
+  const h = harness({ check: nothing });
+  h.cd.onMicApps(['com.apple.VoiceMemos', 'com.granola.app.helper', 'com.tinyspeck.slackmacgapother']);
+  assert.equal(h.shown.length, 0);
+});
+
+test('Teams merely open is no Call where macOS names the apps on the microphone', async () => {
+  const teams = async () => ({ status: 'found', call: { label: 'Microsoft Teams', confirmed: false, micGated: true }, unanswered: [] });
+  const told = harness({ check: teams });
+  told.cd.onMicApps([]);
+  await told.cd.onMicOn();
+  assert.equal(told.shown.length, 0);
+  const older = harness({ check: teams });
+  await older.cd.onMicOn();
+  assert.equal(older.shown.length, 1);
+});
+
+test('the call app letting go of the microphone hides an unanswered prompt', () => {
+  const h = harness({ check: nothing });
+  h.cd.onMicApps(SLACK);
+  h.cd.onMicApps([]);
+  assert.equal(h.cd.isCallLive(), false);
+  h.cd.onMicApps(SLACK);
+  assert.equal(h.shown.length, 2);
+});
+
+test('a voice message in WhatsApp is no Call', async () => {
+  const h = harness({ check: nothing });
+  h.cd.onMicApps(['net.whatsapp.WhatsApp']);
+  await h.clock.advance(8000);
+  h.cd.onMicApps([]);
+  await h.clock.advance(20000);
+  assert.equal(h.shown.length, 0);
+});
+
+test('muting and unmuting a Call the user said no to does not ask again; the next Call does', async () => {
+  const h = harness({ check: nothing, prompt: { show() {}, hide() {} } });
+  h.cd.onMicApps(SLACK);
+  h.cd.promptAction('dismiss');
+  h.cd.onMicApps([]); h.cd.onMicOff();
+  await h.clock.advance(5000);
+  h.cd.onMicApps(SLACK);
+  await h.clock.advance(60000);
+  assert.equal(h.log.filter((l) => l.name === 'call_detected').length, 1);
+  h.cd.onMicApps([]);
+  await h.clock.advance(20000);
+  h.cd.onMicApps(SLACK);
+  assert.equal(h.log.filter((l) => l.name === 'call_detected').length, 2);
+});
+
+test('muting while the Recording is paused does not end it', () => {
+  const h = harness({ check: nothing });
+  h.cd.onMicApps(SLACK);
+  h.lastNotification().emit('action');
+  h.state.paused = true;
+  h.cd.onMicApps([]); h.cd.onMicOff();
+  assert.deepEqual(h.stopped, []);
+});
+
+function recordingFromPrompt(check) {
+  const h = harness({ check });
+  h.cd.onMicApps(SLACK);
+  h.lastNotification().emit('action');
+  h.state.capturing = true;
+  h.cd.onRecordingStarted();
+  h.cd.onMicApps([]);
+  return h;
+}
+
+test('a huddle that is over stops the Recording the prompt started', async () => {
+  const h = recordingFromPrompt(nothing);
+  await h.clock.advance(5000);
+  await h.clock.advance(5000);
+  assert.deepEqual(h.stopped, []);
+  await h.clock.advance(5000);
+  assert.deepEqual(h.stopped, ['meeting-ended']);
+});
+
+test('muted is not over: the huddle is still there, or the microphone comes back', async () => {
+  const still = recordingFromPrompt(async () => ({ status: 'found', call: { label: 'Slack Huddle', confirmed: true }, unanswered: [] }));
+  await still.clock.advance(120000);
+  assert.deepEqual(still.stopped, []);
+  const back = recordingFromPrompt(nothing);
+  await back.clock.advance(5000);
+  back.cd.onMicApps(SLACK);
+  await back.clock.advance(120000);
+  assert.deepEqual(back.stopped, []);
+});
+
+test('where Cora cannot tell, it asks once and goes on recording', async () => {
+  const h = recordingFromPrompt(async () => ({ status: 'failed', call: null, unanswered: [] }));
+  for (let i = 0; i < 40; i++) await h.clock.advance(5000);
+  assert.deepEqual(h.stopped, []);
+  assert.equal(h.shown.filter((n) => n.title === 'Cora is still recording').length, 1);
+});
+
+test('a call that ends while paused ends the Recording it started; a later one is not the prompt\'s', () => {
+  const h = harness();
+  h.cd.start();
+  h.watcher().onDetected(MEET);
+  h.lastNotification().emit('action');
+  h.state.paused = true;
+  h.watcher().onEnded();
+  assert.deepEqual(h.stopped, ['meeting-ended']);
+  const later = harness();
+  later.cd.start();
+  later.watcher().onDetected(MEET);
+  later.lastNotification().emit('action');
+  later.cd.onRecordingStopped();
+  later.state.capturing = true;
+  later.watcher().onEnded();
+  assert.deepEqual(later.stopped, []);
+});
+
+// ---- the apps macOS says play sound (SOUND_APPS): Teams, Webex, WhatsApp, FaceTime, Discord ----
+
+const TEAMS = ['com.microsoft.teams2'];
+function teamsCall({ prompted = true } = {}) {
+  const h = harness();
+  h.cd.onMicApps(TEAMS);
+  h.cd.onSoundApps([...TEAMS, 'com.spotify.client']);
+  if (prompted) h.lastNotification().emit('action');
+  h.cd.onRecordingStarted();
+  h.state.capturing = true;
+  return h;
+}
+
+test('leaving a Teams call stops the Recording the prompt started, half a minute after its sound closes', async () => {
+  const h = teamsCall();
+  h.cd.onMicApps([]);
+  h.cd.onSoundApps(['com.spotify.client']);
+  await h.clock.advance(29000);
+  h.cd.onSoundApps([]);   // another app's sound changes nothing
+  assert.deepEqual(h.stopped, []);
+  await h.clock.advance(1000);
+  assert.deepEqual(h.stopped, ['meeting-ended']);
+  assert.equal(h.shown.filter((n) => n.title === 'Cora is still recording').length, 0);
+});
+
+test('muted in a Teams call goes on, unasked, and the end is still seen', async () => {
+  const h = teamsCall();
+  h.cd.onMicApps([]);
+  await h.clock.advance(1800000);
+  assert.deepEqual(h.stopped, []);
+  assert.equal(h.shown.filter((n) => n.title === 'Cora is still recording').length, 0);
+  h.cd.onSoundApps([]);
+  await h.clock.advance(20000);
+  h.cd.onSoundApps(TEAMS);   // only a change of headset
+  await h.clock.advance(60000);
+  h.cd.onMicApps(TEAMS); h.cd.onMicApps([]);
+  assert.deepEqual(h.stopped, []);
+  h.cd.onSoundApps([]);
+  await h.clock.advance(30000);
+  assert.deepEqual(h.stopped, ['meeting-ended']);
+});
+
+test('an app that closes its sound during a call, or never opened it, is only asked about', async () => {
+  const gaps = teamsCall();
+  gaps.cd.onSoundApps([]);
+  await gaps.clock.advance(8000);
+  gaps.cd.onSoundApps(TEAMS);
+  gaps.cd.onMicApps([]); gaps.cd.onSoundApps([]);
+  const silent = harness();
+  silent.cd.onMicApps(TEAMS);
+  silent.lastNotification().emit('action');
+  silent.cd.onRecordingStarted();
+  silent.state.capturing = true;
+  silent.cd.onMicApps([]);
+  for (const h of [gaps, silent]) {
+    for (let i = 0; i < 30; i++) await h.clock.advance(5000);
+    assert.deepEqual(h.stopped, []);
+    assert.equal(h.shown.filter((n) => n.title === 'Cora is still recording').length, 1);
+  }
+});
+
+test('a Recording started by hand is never stopped by a call app closing its sound; the user is asked', async () => {
+  const h = teamsCall({ prompted: false });
+  h.cd.onMicApps([]); h.cd.onSoundApps([]);
+  await h.clock.advance(60000);
+  assert.deepEqual(h.stopped, []);
+  assert.equal(h.shown.filter((n) => n.title === 'Cora is still recording').length, 1);
+});
+
+test('a Teams call left while the Recording is paused ends it; stopped by hand, nothing more happens', async () => {
+  const paused = teamsCall();
+  paused.state.capturing = false; paused.state.paused = true;
+  paused.cd.onMicApps([]); paused.cd.onSoundApps([]);
+  await paused.clock.advance(30000);
+  assert.deepEqual(paused.stopped, ['meeting-ended']);
+  const byHand = teamsCall();
+  byHand.cd.onMicApps([]);
+  byHand.state.capturing = false; byHand.cd.onRecordingStopped();
+  byHand.cd.onSoundApps([]);
+  byHand.state.capturing = true;   // the next one, started by hand
+  await byHand.clock.advance(120000);
+  assert.deepEqual(byHand.stopped, []);
+});
+
+const SLACK_MIC = ['com.tinyspeck.slackmacgap.helper'];
+const ZOOM_MIC = ['us.zoom.xos'];
+const offered = (h) => h.shown.map((s) => s.label || s.body);
+function panelHarness() {
+  const h = harness({ prompt: { show: (c) => h.shown.push(c), hide() {} } });
+  return h;
+}
+
+test('a Call in another app is offered whatever was said to the one before, and the refused one stays refused', async () => {
+  const h = panelHarness();
+  h.cd.onMicApps(SLACK_MIC);
+  h.cd.promptAction('dismiss');
+  h.cd.onMicApps([]);
+  await h.clock.advance(3000);
+  h.cd.onMicApps(ZOOM_MIC);
+  assert.deepEqual(offered(h), ['Slack Huddle', 'Zoom']);
+  h.cd.onMicApps(SLACK_MIC);   // unmuted for a word while in Zoom
+  assert.deepEqual(offered(h), ['Slack Huddle', 'Zoom']);
+  h.cd.onMicApps([]);
+  h.cd.onMicOff();
+  await h.clock.advance(60000);
+  h.cd.onMicApps(SLACK_MIC);   // a new huddle later
+  assert.deepEqual(offered(h), ['Slack Huddle', 'Zoom', 'Slack Huddle']);
+});
+
+test('from a recorded Call straight into one in another app: the first Recording ends and the second Call is offered', async () => {
+  const h = panelHarness();
+  h.stopped.push = (reason) => { h.state.capturing = false; return Array.prototype.push.call(h.stopped, reason); };
+  h.cd.onMicApps(SLACK_MIC);
+  h.cd.onSoundApps(SLACK_MIC);
+  h.cd.promptAction('start');
+  h.state.capturing = true;
+  h.cd.onRecordingStarted();
+  h.cd.onMicApps(ZOOM_MIC);    // Slack only muted: its sound is still open
+  await h.clock.advance(20000);
+  assert.deepEqual([...h.stopped], []);
+  h.cd.onSoundApps(ZOOM_MIC);  // and now left
+  await h.clock.advance(3000);
+  assert.deepEqual([...h.stopped], ['meeting-ended']);
+  assert.deepEqual(offered(h), ['Slack Huddle', 'Zoom']);
+});
+
+test('a Recording started by hand goes on from one call app to the next', async () => {
+  const h = panelHarness();
+  h.state.capturing = true;
+  h.cd.onSoundApps(SLACK_MIC);
+  h.cd.onMicApps(SLACK_MIC);
+  h.cd.onSoundApps(ZOOM_MIC);
+  h.cd.onMicApps(ZOOM_MIC);
+  await h.clock.advance(20000);
+  assert.deepEqual(h.stopped, []);
+});
+
+test('the banner of a Call that is over starts nothing', async () => {
+  const h = harness({ prompt: { show() { throw new Error('panel down'); }, hide() {} } });
+  h.cd.onMicApps(SLACK_MIC);
+  const banner = h.lastNotification();
+  h.cd.onMicApps([]);
+  h.cd.onMicOff();
+  await h.clock.advance(60000);
+  banner.emit('action');
+  assert.deepEqual(h.started, []);
+  h.cd.onMicApps(ZOOM_MIC);
+  h.lastNotification().emit('click');
+  assert.deepEqual(h.started, ['Zoom']);
 });
