@@ -22,7 +22,7 @@ def recording():
         "segments": [{"start": "00:01", "end": "00:03", "speaker_id": "You", "text": "Hello."},
                      {"start": "00:04", "end": "00:06", "speaker_id": "speaker_2", "text": "Hi there."}]})
     db.update_recording_data(RECORDING, "speaker_labels", {"speakers": {"speaker_2": {"name": "Asha Rao"}}})
-    db.update_recording_data(RECORDING, "identity", {"speaker_id": "You", "identity": "Mayank"})
+    db.update_recording_data(RECORDING, "identity", {"speaker_id": "You", "identity": "Mateo"})
     db.update_notes(RECORDING, "")
     yield RECORDING
     with db.get_db() as conn:
@@ -40,7 +40,7 @@ def test_notes_export_has_header_and_notes_without_internal_lines(recording, por
     md = reply["markdown"]
     assert md.startswith("# Weekly sync: plan/review\n")
     assert "**Duration:** 3 min" in md
-    assert "**Participants:** Mayank (Self), Asha Rao" in md
+    assert "**Participants:** Mateo (Self), Asha Rao" in md
     assert "## Overview\nShipping the export." in md and "- Asha: write the docs" in md
     assert "Template:" not in md
     assert "## Transcript" not in md and "Hi there." not in md
@@ -60,7 +60,7 @@ def test_notepad_text_is_added_as_my_notes(recording, port):
 def test_transcript_only_when_asked(recording, port):
     status, reply = export(port, recording, transcript=True)
     assert status == 200
-    assert "## Transcript\n\n**[00:01] Mayank (Self):** Hello.\n\n**[00:04] Asha Rao:** Hi there." in reply["markdown"]
+    assert "## Transcript\n\n**[00:01] Mateo (Self):** Hello.\n\n**[00:04] Asha Rao:** Hi there." in reply["markdown"]
 
 
 def test_transcript_refused_under_lockdown_notes_still_allowed(recording, port, monkeypatch):

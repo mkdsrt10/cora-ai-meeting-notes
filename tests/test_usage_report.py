@@ -1,7 +1,7 @@
 """tools/usage_report.py over a receiver root (layout: receiver/README.md "Disk layout").
 
 The checked-in fixture tests/fixtures/receiver-root holds two versions:
-  0.4.0  installs inst-aaaa "Mayank" (rec-1 local ok 90 s, rec-2 cloud ok 120 s) and inst-bbbb "Priya Shah"
+  0.4.0  installs inst-aaaa "Mateo" (rec-1 local ok 90 s, rec-2 cloud ok 120 s) and inst-bbbb "Priya Shah"
          (rec-3 local error); corrections 3 + 1; feedback notes up/down, recording down, overall up;
          captures rec-1 and rec-3 (meta display name percent-encoded "Priya%20Shah").
   0.3.9  install inst-cccc, no name (rec-9 cloud ok 60 s); capture rec-9 as a sample.
@@ -66,7 +66,7 @@ def test_pipeline_health_per_version():
 def test_recordings_per_display_name_and_unnamed_install():
     report = run_report(FIXTURE)
     people = section(report, "### Recordings per person (0.4.0)")
-    assert row(people, "Mayank")[1] == "2"
+    assert row(people, "Mateo")[1] == "2"
     assert row(people, "Priya Shah")[1] == "1"
     # No display name: the install id stands in
     assert row(section(report, "### Recordings per person (0.3.9)"), "(inst-cccc)")[1] == "1"
@@ -89,7 +89,7 @@ def test_captured_recordings_from_meta_with_decoded_names():
     assert row(section(report, "## 0.3.9"), "Captured recordings")[1] == "1 (sample 1)"
     captures = section(report, "### Captured recordings (0.4.0)")
     assert row(captures, "Priya Shah")[1:] == ["rec-3", "feedback", "recordings/inst-bbbb/rec-3"]
-    assert row(captures, "Mayank")[1:] == ["rec-1", "feedback", "recordings/inst-aaaa/rec-1"]
+    assert row(captures, "Mateo")[1:] == ["rec-1", "feedback", "recordings/inst-aaaa/rec-1"]
     assert "%20" not in report
 
 
@@ -97,7 +97,7 @@ def test_comment_list_escapes_markdown_and_skips_empty_comments():
     comments = section(run_report(FIXTURE), "## Comments")
     lines = [line for line in comments.splitlines() if line.startswith("| 0.")]
     assert len(lines) == 3  # the down-vote on rec-2 has no comment
-    assert row(comments, "0.4.0")[:5] == ["0.4.0", "Mayank", "rec-1", "notes", "up"]
+    assert row(comments, "0.4.0")[:5] == ["0.4.0", "Mateo", "rec-1", "notes", "up"]
     assert "Great summary \\| crisp" in comments
     assert "| 0.4.0 | Priya Shah | rec-3 | recording | down | Wrong speakers<br>all over |" in comments
     assert "| 0.4.0 | Priya Shah | - | overall | up | Love it |" in comments

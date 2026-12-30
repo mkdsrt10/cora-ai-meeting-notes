@@ -303,7 +303,7 @@ crosstalk, or a reference-scored WER before it is offered as the default to anyo
 
 ## Context for local notes: the plugin-harness checkpoint (November 2026)
 
-Spec `docs/specs/plugin-harness-local-proof.md`, design §13.4–§13.5. Question: does giving the
+Spec `docs/specs/plugin-harness-local-proof.md`. Question: does giving the
 local notes model context (People in the call, open Action items and decisions from earlier
 meetings with them, the user's Work context, smaller per-section budgets) close part of the gap
 to Gemini? Checkpoint rule: if arm B does not beat arm A on the gates, stop before building
@@ -373,7 +373,7 @@ How to read it:
    problem is the transcript and the 4B model, as the earlier section concluded, and context for
    notes stays off by default (setting `notes_context_enabled`).
 
-### After the checkpoint: the rest of the harness and the §13.5 gates (T5–T10)
+### After the checkpoint: the rest of the harness and its gates (T5–T10)
 
 The owner decided to build T5–T10 anyway (Outbox, Connections, Accounts, Notion, Slack), with
 context for notes left off by default and its sources unchanged. The quality gates below

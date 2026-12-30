@@ -51,15 +51,15 @@ def live_transcript_payload(recording_id: str) -> list[dict[str, Any]]:
 
 def fuzzy_match_person(raw_name: str, people: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Auto-link an AX-detected participant name to an existing Person, or
-    None rather than a guess. A shared word is never enough: "Mayank Dubey"
-    must not link to "Dilan Dubey", nor "Shashank Yadav" to "Neeraj Yadav".
+    None rather than a guess. A shared word is never enough: "Mateo Kestrel"
+    must not link to "Dario Kestrel", nor "Samir Okafor" to "Nadia Okafor".
 
     1. The same name (case and spacing ignored).
     2. A lone first name ("Jane", AX often shows only the short display
        name) links to the one Person whose first name it is; two such
        People, or a lone surname, link to nobody.
-    3. A small spelling difference in the same name ("Rauhan Ahmad" /
-       "Rauhan Ahmed"): whole-name ratio >= 0.9 and first-name ratio
+    3. A small spelling difference in the same name ("Rowena Albert" /
+       "Rowena Albers"): whole-name ratio >= 0.9 and first-name ratio
        >= 0.8, and only when a single Person qualifies."""
     raw_tokens = raw_name.lower().split()
     if not raw_tokens:

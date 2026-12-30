@@ -3,7 +3,6 @@ title: UI shell v2 and the Surface contract
 status: ready-for-agent
 created: 2026-11-22
 glossary: Surface, Plugin, Proposal, Action item, Link, Account, Recording, Notes, Live transcript, Speaker timeline, Folder, Person, Connection
-design: docs/planning/plugins-connectors-and-context.md §13.10 (Q32–Q41, Q63–Q66)
 adr: docs/adr/0005-surface-contract-cora-draws-plugins-supply-data.md (and 0002, 0004)
 reference: branch prototype/plugins-ux (fab55e9), src/ui/web/prototype-plugins-ux.html
 ---

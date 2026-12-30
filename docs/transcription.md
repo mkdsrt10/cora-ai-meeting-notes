@@ -50,10 +50,8 @@ The model defaults to your configured Gemini model; set the `cloud_asr_model` se
 
 ## Not for regulated data yet
 
-This is the dogfooding version. Before a HIPAA or DoD customer enables it, the hardening in
-[planning/transcription-gemini.md](planning/transcription-gemini.md) (`TX:T-G1`) has to land: a Vertex-only
-client with a pinned region, audited consent, and a lockdown guard on every call site. Until then keep those
-meetings on *On this Mac*.
+Cloud transcription does not yet pin a processing region or keep an audit record of consent. Keep meetings that
+fall under data regulations on *On this Mac*.
 
 ## Compare engines on your own meetings
 

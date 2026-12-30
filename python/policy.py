@@ -1,6 +1,6 @@
 """Enterprise lockdown: one switch that guarantees nothing leaves the Mac.
 
-For regulated deployments (HIPAA, defence contractors) an admin sets either
+For regulated deployments an admin sets either
 `"enterprise_lockdown": true` in config.json or VOICECOACH_ENTERPRISE_LOCKDOWN=1
 (e.g. via MDM). While it is on, every outbound path refuses to run —
 tracing, cloud LLM/transcription providers, and data contribution —

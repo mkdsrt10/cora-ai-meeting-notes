@@ -3,7 +3,6 @@ title: Plugin harness proven on the local tier (Context sources, Proposals, Noti
 status: ready-for-agent
 created: 2026-11-20
 glossary: Work context, Plugin, Hook, Recording, Notes, Action item, To-do, Person, Participant, Account, Connection, Task, Proposal, Outbox, Link, Usage instructions, Processing profile, Text model, Provider
-design: docs/planning/plugins-connectors-and-context.md (§13 is the scope; §3–§6 the design)
 adrs: 0002 external writes are confirmed Proposals · 0003 Connections are personal · 0004 Action items are records
 related: docs/RESEARCH.md "Local vs. Gemini on a week of real calls" (baseline and judge method)
 ---
@@ -172,7 +171,7 @@ assemble(recording, section) -> AssembledContext   # .instructions, .reference, 
 
 **Eval tool.** Reruns the notes stage from saved transcripts (local and Gemini transcripts), arms A (local, no context), B (local + harness), C (Gemini, no context), optional D (Gemini + harness). Grades with the RESEARCH.md judge rubric plus owner attribution and follow-up-vs-new. Prints counts only; JSONL logs stay local. Separately, a Notion matcher eval on a fictional task fixture with hand-labelled links.
 
-**Gates (from §13.5).**
+**Gates.**
 
 | Gate | Target |
 |---|---|

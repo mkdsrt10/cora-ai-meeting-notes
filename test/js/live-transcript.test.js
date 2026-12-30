@@ -481,9 +481,9 @@ function echoRig() {
 
 test('echo: a mic line repeating the system track is dropped, its partial withdrawn', async () => {
   const { clock, live, lines, captions, say } = echoRig();
-  say('sys', 10, 14, 'Go ahead, Ashish finish the update, I am sure there will be questions.');
-  say('mic', 10.3, 12, 'Go ahead, Ashish finish', false);
-  say('mic', 10.3, 13, 'Go ahead, Ashish finished the update, I am sure.');
+  say('sys', 10, 14, 'Go ahead, Arjun finish the update, I am sure there will be questions.');
+  say('mic', 10.3, 12, 'Go ahead, Arjun finish', false);
+  say('mic', 10.3, 13, 'Go ahead, Arjun finished the update, I am sure.');
   await clock.advance(ECHO_HOLD_MS);
   assert.deepEqual(lines.map((l) => l.track), ['sys']);
   const mic = captions.filter((c) => c.track === 'mic');

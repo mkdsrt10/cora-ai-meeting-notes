@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live transcript eval (docs/specs/live-transcript.md, T6 / design §13.8 L4).
+"""Live transcript eval (docs/specs/live-transcript.md, T6).
 
 Two modes; both print counts only (no text, no names) and write their numbers
 as JSON under <data dir>/research/live-transcript-eval/ (outside the repo).

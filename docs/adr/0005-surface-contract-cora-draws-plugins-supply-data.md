@@ -2,7 +2,6 @@
 status: accepted
 date: 2026-11-22
 spec: docs/specs/ui-shell-v2.md
-design: docs/planning/plugins-connectors-and-context.md §13.10 (Q32–Q41, Q63–Q66)
 ---
 
 # Surface contract: Cora draws every plugin surface; plugins only supply data

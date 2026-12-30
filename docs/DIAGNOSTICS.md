@@ -1,6 +1,6 @@
 # Diagnostics at release scale
 
-What we need so a failure on a teammate's or a customer's Mac can be read from the Studio without a screen share. Written after the first team install (2026-11-11): the capture helper died with "code null" and nothing on our side said why. Status of each item is in `docs/TODO.md`.
+What we need so a failure on someone else's Mac can be understood without a screen share. Written after the first team install (2026-11-11): the capture helper died with "code null" and nothing on our side said why. Status of each item is in `docs/TODO.md`.
 
 ## Principles
 
@@ -15,7 +15,7 @@ What we need so a failure on a teammate's or a customer's Mac can be read from t
 3. **Preflight before recording.** `dual-capture --preflight` opens the mic and ScreenCaptureKit for one second and exits with a specific code. The session runs it first and shows the matching message; the real helper only starts when preflight passes.
 4. **Crash reports of our binaries.** Shipped in 0.4.5 (`python/crash_reports.py`): at server start Cora reads `~/Library/Logs/DiagnosticReports` for `.ips` reports of `dual-capture`, `speaker-watch`, `mic-watch`, `mac-ocr`, the Cora app and its helpers (main, renderer and GPU crashes included, since macOS writes those too) and our bundled Python, newer than the last check, and emits one `crash_report` event per report: process, exception type, signal, termination reason and up to five symbol names from our own binaries. No paths, addresses or anything else from the report.
 
-   **Decision: no Electron `crashReporter` / minidump upload.** A minidump holds a slice of process memory, which in Cora can contain transcript text, notes or people's names. Sending it would break the beta policy (metadata by default, content only on the user's click) and the controls under the ongoing SOC 2 audit. The `.ips` reduction above covers what we need to triage; a minidump is only ever looked at on the user's own Mac or sent through an explicit Send diagnostics.
+   **Decision: no Electron `crashReporter` / minidump upload.** A minidump holds a slice of process memory, which in Cora can contain transcript text, notes or people's names. Sending it would break the beta policy (metadata by default, content only on the user's click). The `.ips` reduction above covers what we need to triage; a minidump is only ever looked at on the user's own Mac or sent through an explicit Send diagnostics.
 
 ## Layer 2: send diagnostics on request
 
@@ -38,6 +38,6 @@ What we need so a failure on a teammate's or a customer's Mac can be read from t
 
 ## What stays out
 
-- No third-party crash or analytics service while the SOC 2 audit runs and customer data is on these Macs; the receiver is ours and on the tailnet.
+- No third-party crash or analytics service.
 - No automatic log upload. Logs can contain meeting titles and names; they leave the Mac only on the user's click.
 - No remote shell or screen access.

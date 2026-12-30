@@ -1,7 +1,6 @@
 ---
 status: accepted
 date: 2026-11-18
-spec: docs/planning/plugins-connectors-and-context.md
 ---
 
 # Action items are records shown in the Notes, not text parsed out of them

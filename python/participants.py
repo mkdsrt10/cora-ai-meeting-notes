@@ -68,8 +68,8 @@ def clean_and_validate_participant(raw_name: str) -> Optional[str]:
 def same_person_name(a: Optional[str], b: Optional[str]) -> bool:
     """Whether two display names name the same person: equal (case and
     spacing ignored), or one is a lone first name and the other starts with
-    it ("Mayank" / "Mayank Dubey"). A shared surname is not enough
-    ("Mayank Dubey" / "Dilan Dubey")."""
+    it ("Mateo" / "Mateo Kestrel"). A shared surname is not enough
+    ("Mateo Kestrel" / "Dario Kestrel")."""
     ta, tb = (a or "").lower().split(), (b or "").lower().split()
     if not ta or not tb:
         return False

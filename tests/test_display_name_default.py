@@ -56,28 +56,28 @@ def onboard(port, name):
 
 def test_beta_build_onboarding_name_becomes_the_display_name(port, monkeypatch):
     monkeypatch.setenv("CORA_BUILD_VARIANT", "team")
-    onboard(port, "  Aarish Ali ")
-    assert display_name(port) == "Aarish Ali"
+    onboard(port, "  Avery Lin ")
+    assert display_name(port) == "Avery Lin"
 
 
 def test_public_build_never_copies_the_name(port):
-    onboard(port, "Aarish Ali")
+    onboard(port, "Avery Lin")
     assert display_name(port) is None
 
 
 def test_a_name_already_typed_in_settings_is_kept(port, monkeypatch):
     monkeypatch.setenv("CORA_BUILD_VARIANT", "team")
-    call(port, "POST", "/api/settings", {"key": "beta_display_name", "value": "Aarish"})
-    onboard(port, "Aarish Ali")
-    assert display_name(port) == "Aarish"
+    call(port, "POST", "/api/settings", {"key": "beta_display_name", "value": "Avery"})
+    onboard(port, "Avery Lin")
+    assert display_name(port) == "Avery"
 
 
 def test_clearing_the_name_in_settings_stays_cleared(port, monkeypatch):
     import usage_events
     monkeypatch.setenv("CORA_BUILD_VARIANT", "team")
-    onboard(port, "Aarish Ali")
+    onboard(port, "Avery Lin")
     call(port, "POST", "/api/settings", {"key": "beta_display_name", "value": None})
-    onboard(port, "Aarish Ali")       # onboarding again
+    onboard(port, "Avery Lin")       # onboarding again
     usage_events.seed_display_name()  # and a restart
     assert display_name(port) is None
 
@@ -86,12 +86,12 @@ def test_upgrade_copies_the_current_own_name_once_for_someone_already_onboarded(
     import db
     import usage_events
     monkeypatch.setenv("CORA_BUILD_VARIANT", "team")
-    db.set_setting("pending_self_name", "Neeraj Yadav")  # onboarded on 0.4.3: nothing seeded yet
+    db.set_setting("pending_self_name", "Nadia Okafor")  # onboarded on 0.4.3: nothing seeded yet
     usage_events.seed_display_name()
-    assert display_name(port) == "Neeraj Yadav"
-    db.set_setting("pending_self_name", "Neeraj Y")
+    assert display_name(port) == "Nadia Okafor"
+    db.set_setting("pending_self_name", "Nadia O")
     usage_events.seed_display_name()
-    assert display_name(port) == "Neeraj Yadav", "seeded once; later renames are the user's to copy"
+    assert display_name(port) == "Nadia Okafor", "seeded once; later renames are the user's to copy"
 
 
 def test_start_before_onboarding_waits_for_the_name(port, monkeypatch):
@@ -99,14 +99,14 @@ def test_start_before_onboarding_waits_for_the_name(port, monkeypatch):
     monkeypatch.setenv("CORA_BUILD_VARIANT", "team")
     usage_events.seed_display_name()  # first launch: no name yet
     assert display_name(port) is None
-    onboard(port, "Chandan Gowda")
-    assert display_name(port) == "Chandan Gowda"
+    onboard(port, "Casey Moreno")
+    assert display_name(port) == "Casey Moreno"
 
 
 def test_lockdown_copies_nothing(port, monkeypatch):
     monkeypatch.setenv("CORA_BUILD_VARIANT", "team")
     monkeypatch.setenv("VOICECOACH_ENTERPRISE_LOCKDOWN", "1")
-    onboard(port, "Aarish Ali")
+    onboard(port, "Avery Lin")
     assert display_name(port) is None
 
 

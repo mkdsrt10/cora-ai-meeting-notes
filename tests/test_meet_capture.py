@@ -88,15 +88,15 @@ def test_slack_collapsed_huddle_names_the_dm_party_from_the_mini_bar(tmp_path):
     script = tmp_path/'slack-mini-test.js'
     script.write_text('''
 const vm=require('node:vm'), assert=require('node:assert/strict');
-let title='Huddle with Suraj Kumar';
+let title='Huddle with Jordan Lee';
 const mini={innerText:title,getAttribute:()=>'huddle_details_title',querySelectorAll:()=>[]};
 const leave={getAttribute:()=>"Leave Huddle"};
 const bar={getAttribute:a=>a==='data-qa'?'huddle_bottom_bar_content':null,querySelectorAll:s=>s==='button, [role="button"]'?[leave]:[]};
-const document={title:'Suraj Kumar (DM) - Sutra.AI - Slack',
+const document={title:'Jordan Lee (DM) - Acme - Slack',
  querySelector:s=>s==='[data-qa="huddle_details_title"]'?{innerText:title}:null,
  querySelectorAll:s=>s==='[role="dialog"], [data-qa*="huddle"], [data-testid*="huddle"]'?[bar]:[]};
 const run=()=>JSON.parse(vm.runInNewContext(SOURCE,{document,location:{hostname:'app.slack.com'}}));
-let r=run(); assert.deepEqual(r.participants,['Suraj Kumar']); assert.equal(r.active,true); assert.equal(r.meeting_title,'Huddle with Suraj Kumar');
+let r=run(); assert.deepEqual(r.participants,['Jordan Lee']); assert.equal(r.active,true); assert.equal(r.meeting_title,'Huddle with Jordan Lee');
 title='Huddle with Jane Doe, Ana Lima and Bo Li'; assert.deepEqual(run().participants,['Jane Doe','Ana Lima','Bo Li']);
 title='Huddle in #general'; r=run(); assert.deepEqual(r.participants,[]); assert.equal(r.active,true); assert.equal(r.meeting_title,'Huddle in #general');
 '''.replace('SOURCE',json.dumps(javascript)))

@@ -79,7 +79,7 @@ scenario(async () => {
   await run(`saveSetting('microphone', null)`);
   await run(`saveSetting('share_usage', true)`);
   await run(`saveSetting('audio_retention_days', 14)`);
-  await run(`saveSetting('beta_display_name', 'Mayank at Acme')`);
+  await run(`saveSetting('beta_display_name', 'Mateo at Acme')`);
   await run(`saveSetting('beta_display_name', null)`);
   await run(`saveSetting('whisper_model_choice', 'large-v3-turbo')`);
   await run(`saveSetting('log_upload_url', 'https://user:pw@example.com/up')`);
@@ -236,12 +236,12 @@ scenario(async () => {
 def test_person_added_from_the_participants_tab(tmp_path):
     run_node(tmp_path, r'''
 load('usage.js', 'notepad.js');
-const record = {id: 'rec-1', participants: [{raw_name: 'Pendem C', display_name: 'Pendem C', person_id: null}]};
+const record = {id: 'rec-1', participants: [{raw_name: 'Robin C', display_name: 'Robin C', person_id: null}]};
 context.selectedRecording = () => record; context.selectedDetail = record;
 reply = (path, body) => path === '/api/people' ? {people: []}
   : path === '/api/people/create' ? {ok: true, person: {id: 'p_new', name: body.name}} : {ok: true};
 scenario(async () => {
-  const row = {dataset: {rawName: 'Pendem C'}, querySelector: () => ({value: 'Pendem Chanakya'})};
+  const row = {dataset: {rawName: 'Robin C'}, querySelector: () => ({value: 'Robin Castell'})};
   const select = {value: '__create_person__', closest: () => row};
   await fire('#notepadParticipants', 'change', {target: {closest: sel => sel === '[data-participant-map]' ? select : row}});
   assert.deepEqual(events('person_added'), [{source: 'participants_tab'}]);

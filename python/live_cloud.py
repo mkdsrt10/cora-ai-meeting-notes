@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Cloud live engine: Google Cloud Speech-to-Text v2, Chirp streaming, on the
-user's own Vertex project (docs/specs/live-transcript.md, T5; design §13.8 (a)).
+user's own Vertex project (docs/specs/live-transcript.md, T5).
 
 dual-capture runs this in place of capture/live-engine, one process per track,
 with the same contract: 16 kHz mono Float32 LE on stdin until EOF, LIVE_* lines

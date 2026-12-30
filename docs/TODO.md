@@ -44,7 +44,7 @@ What 0.4.5 left open from this feedback:
 
 ## Teams desktop still counts as a Call from the bare process (2026-11-11)
 
-**Observed.** `MEETING_APP_PROCESSES` treats a running `Microsoft Teams` / `Teams` process as a Call, so the 20s backstop poll can prompt whenever Teams is merely open. Zoom and Slack desktop are being moved to window- and control-based liveness in the follow-up to #20 (`docs/planning/call-detection.draft.md`); Teams was left out on purpose.
+**Observed.** `MEETING_APP_PROCESSES` treats a running `Microsoft Teams` / `Teams` process as a Call, so the 20s backstop poll can prompt whenever Teams is merely open. Zoom and Slack desktop are being moved to window- and control-based liveness in the follow-up to #20 (`docs/specs/call-detection.md`); Teams was left out on purpose.
 
 **Fix.** Same rule as the others: Teams desktop (meeting window via the `speaker-watch` probe) and `teams.microsoft.com` tabs (page snapshot) count only when live. Until then Teams is the one exception to the **Call** definition in `GLOSSARY.md`.
 

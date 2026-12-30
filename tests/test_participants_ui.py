@@ -19,8 +19,8 @@ const nodes = { '#notepadParticipants': host };
 const calls = [];
 let people = [{id: 'p_jane', name: 'Jane Doe'}];
 const record = { id: 'rec1', participants: [
-  { raw_name: 'Pendem C', display_name: 'Pendem Chanakya', person_id: null },
-  { raw_name: 'Mayank D', display_name: 'Mayank Dubey', person_id: 'p_jane' },
+  { raw_name: 'Robin C', display_name: 'Robin Castell', person_id: null },
+  { raw_name: 'Mateo K', display_name: 'Mateo Kestrel', person_id: 'p_jane' },
 ]};
 const context = vm.createContext({
   console,
@@ -39,19 +39,19 @@ const context = vm.createContext({
 for(const f of ['usage.js', 'notepad.js']) vm.runInContext(fs.readFileSync(ROOT + '/src/ui/web/js/' + f, 'utf8'), context);
 (async () => {
   await context.renderParticipants(record);
-  assert.match(host.innerHTML, /Add "Pendem Chanakya" to People/, 'every row offers to create a Person');
+  assert.match(host.innerHTML, /Add "Robin Castell" to People/, 'every row offers to create a Person');
   assert.equal((host.innerHTML.match(/__create_person__/g) || []).length, 2);
   // Choose "Add … to People" on the first row, after editing its name.
-  const row = { dataset: { rawName: 'Pendem C' }, querySelector: () => ({ value: ' Pendem Chanakya ' }) };
+  const row = { dataset: { rawName: 'Robin C' }, querySelector: () => ({ value: ' Robin Castell ' }) };
   const select = { value: '__create_person__', disabled: false, closest: () => row };
   await listeners.get('change')({ target: { closest: sel => sel === '[data-participant-map]' ? select : row } });
   const create = calls.find(c => c.path === '/api/people/create');
-  assert.deepEqual(create.body, { name: 'Pendem Chanakya' }, 'trimmed row name becomes the Person');
+  assert.deepEqual(create.body, { name: 'Robin Castell' }, 'trimmed row name becomes the Person');
   const link = calls.find(c => c.path === '/api/recording/participant');
-  assert.deepEqual(link.body, { id: 'rec1', raw_name: 'Pendem C', action: 'map', person_id: 'p_new' });
+  assert.deepEqual(link.body, { id: 'rec1', raw_name: 'Robin C', action: 'map', person_id: 'p_new' });
   assert.equal(record.participants[0].person_id, 'p_new');
-  assert.match(host.innerHTML, /<option value="p_new" selected>Pendem Chanakya<\/option>/, 're-rendered with the new Person linked');
-  assert.equal(context.toasts.at(-1)[0], 'Added Pendem Chanakya to People and linked.');
+  assert.match(host.innerHTML, /<option value="p_new" selected>Robin Castell<\/option>/, 're-rendered with the new Person linked');
+  assert.equal(context.toasts.at(-1)[0], 'Added Robin Castell to People and linked.');
   console.log('ok');
 })().catch(e => { console.error(e); process.exit(1); });
 '''

@@ -1,7 +1,6 @@
 ---
 status: accepted
 date: 2026-11-18
-spec: docs/planning/plugins-connectors-and-context.md
 ---
 
 # Connections are personal and act as the user

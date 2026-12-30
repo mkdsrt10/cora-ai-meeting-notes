@@ -3,8 +3,7 @@ title: Live transcript during calls (on this Mac, or Google Chirp on Vertex)
 status: ready-for-agent
 created: 2026-11-20
 glossary: Live transcript, Recording, Recording session, Chunk, Capture helper, Transcriber, Processing profile, Speaker timeline, Notes, Call prompt, Usage event, Captured Recording, Export, Team build
-design: docs/planning/plugins-connectors-and-context.md §13.8 (decisions Q42–Q52)
-related: docs/specs/plugin-harness-local-proof.md (independent track) · Pace repo (cora-mac-jarvis) streaming ASR research · cora-launch/competitor-architecture.md (Minutes live JSONL)
+related: docs/specs/plugin-harness-local-proof.md (independent track)
 ---
 
 # Live transcript during calls

@@ -1,4 +1,4 @@
-"""Egress gate (spec §13.5): local processing with Notion and Slack connected
+"""Egress gate (docs/specs/plugin-harness-local-proof.md): local processing with Notion and Slack connected
 makes no outbound connection; the only external write happens on a Confirm
 click, and it carries the confirmed payload only. Uses the real Connection
 class with its transport recorded, and a socket guard for everything else."""
@@ -9,6 +9,7 @@ import threading
 
 import pytest
 
+import accounts
 import action_items
 import connections
 import db
@@ -63,6 +64,8 @@ def wire(monkeypatch, keychain):
             return 200, {}, {"ok": True, "team": "T", "user": "u", "user_id": "U0ME"}
         if url.endswith("/pages"):
             return 200, {}, {"id": "new-page", "url": "https://www.notion.so/new-page"}
+        if "/v1/users?" in url:
+            return 200, {}, {"results": [{"type": "person", "id": "n-1", "name": "Ana Lima"}], "has_more": False}
         return 200, {}, {"ok": True, "results": [], "has_more": False, "bot": {}}
     monkeypatch.setattr(connections.Connection, "_send", send)
     for service in ("notion", "slack"):
@@ -71,6 +74,9 @@ def wire(monkeypatch, keychain):
         "title": "Name", "status": "Status", "done_value": "Done"}})
     from plugins.notion import tasks
     tasks.upsert({"id": "t-1", "title": "Ship the pricing page", "url": "https://www.notion.so/t-1"})
+    # The daily, names-only user list (ADR 0002: automatic calls carry no meeting
+    # content) is already fresh, so any request below is caused by the meeting.
+    accounts.refresh_users("notion", force=True)
     sent.clear()
     yield sent, sockets
     db.set_setting("plugin_settings.notion", {})

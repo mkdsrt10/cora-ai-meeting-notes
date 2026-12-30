@@ -27,7 +27,7 @@ test('mute status and mic watcher lines', () => {
 
 test('mic device status line becomes a device event with the name intact', () => {
   assert.deepEqual(parseHelperLine('STATUS: MIC_DEVICE MacBook Pro Microphone'), { type: 'device', name: 'MacBook Pro Microphone' });
-  assert.deepEqual(parseHelperLine("STATUS: MIC_DEVICE Mayank's AirPods Pro (2) - Mic #1"), { type: 'device', name: "Mayank's AirPods Pro (2) - Mic #1" });
+  assert.deepEqual(parseHelperLine("STATUS: MIC_DEVICE Mateo's AirPods Pro (2) - Mic #1"), { type: 'device', name: "Mateo's AirPods Pro (2) - Mic #1" });
   assert.deepEqual(parseHelperLine('STATUS: MIC_DEVICE Yeti: USB/Stereo, 48kHz'), { type: 'device', name: 'Yeti: USB/Stereo, 48kHz' });
 });
 
