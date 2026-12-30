@@ -34,6 +34,11 @@
       <div><strong id="updateBannerText"></strong> <span class="muted" id="updateBannerReason"></span> <span class="fail" id="updateBannerError"></span></div>
       <span class="grow"></span><button class="btn q" id="updateLaterBtn" type="button">Later</button><button class="btn pri" id="updateNowBtn" type="button">Update</button>
     </div>
+    <div class="update" id="modelNotice" role="status" hidden>
+      <div><strong id="modelNoticeTitle"></strong> <span class="muted" id="modelNoticeText"></span></div>
+      <div class="progress" id="modelNoticeBar" hidden><i></i></div>
+      <span class="grow"></span><button class="btn pri" id="modelNoticeBtn" type="button" hidden>Download now</button>
+    </div>
     <div id="page"></div>
   </main>
 </div>
@@ -104,6 +109,7 @@
 <script src="/js/processing.js"></script>
 <script src="/js/processing-history.js"></script>
 <script src="/js/model-setup.js"></script>
+<script src="/v2/js/model-notice.js"></script>
 <script src="/js/providers.js"></script>
 <script src="/js/transcript.js"></script>
 <script src="/js/tour.js"></script>

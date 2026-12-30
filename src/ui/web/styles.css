@@ -240,6 +240,11 @@ select option{background:var(--surface);color:var(--text)}
 .onboarding-checklist .option-title{font-weight:600;font-size:13px}
 .onboarding-checklist .option-sub{display:block;color:var(--ink-muted);font-size:12px;margin-top:2px}
 
+.mode-cards .mode-card{min-height:0;padding:12px;transform:none}
+.mode-cards .mode-card>span{font-size:inherit;color:inherit}
+.onboarding-more{margin-top:16px;font-size:13px}
+.onboarding-more summary{cursor:pointer;font-weight:600}
+.onboarding-more p{margin:8px 0 0;font-size:13px}
 .mode-cards .mode-card.blocked{opacity:.55;cursor:not-allowed}
 .mode-cards .mode-reason{color:var(--ink-secondary)}
 .mode-cards .mode-card.warn .mode-reason{color:var(--warning, #b45309)}

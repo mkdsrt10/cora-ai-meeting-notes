@@ -1,9 +1,13 @@
 # Changelog
 
-## 1.0.2 — unreleased
+## 1.0.2 — 2026-12-30
 
 - The published app is a public build: it sends no usage data, ratings or recordings to the Cora team.
 - Simpler Settings › Beta page and a shorter first-run tour: beta-only controls (sharing, ratings, "Send feedback", the satisfaction survey) appear only in beta builds.
+- Easier setup: plainer screens, browser-call steps included, technical options under Advanced, and setup continues where you left off after a restart.
+- The on-device models download when you finish setup, with progress on Home and a Try again button.
+- The Screen Recording and Accessibility buttons make sure Cora is in the System Settings list.
+- New [Getting started](docs/GETTING_STARTED.md) guide.
 
 ## 1.0.1 — 2026-11-26
 

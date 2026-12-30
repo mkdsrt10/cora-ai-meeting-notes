@@ -63,7 +63,7 @@ const context = vm.createContext({console, setTimeout, Promise, JSON, Number,
   esc: v => String(v ?? ''), toast: (m, e) => toasts.push({m, e: !!e}), api,
   closeCredentialsModal(){}, toggleAuthTypeFields(){}, doTestCredentials(){}, doSaveCredentials(){}, copyText(){},
   loadProcessingControls: async () => {}, loadProviderSettings: async () => {}, fmtBytes: String,
-  window: {electronAPI},
+  window: {electronAPI, addEventListener() {}},
 });
 for(const file of ['usage.js', 'settings.js', 'onboarding.js']){
   vm.runInContext(fs.readFileSync(ROOT+'/src/ui/web/js/'+file, 'utf8'), context);

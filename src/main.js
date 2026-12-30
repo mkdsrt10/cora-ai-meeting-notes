@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, Notification, session, systemPreferences, shell, dialog, powerMonitor } = require('electron');
+const { app, BrowserWindow, Tray, Menu, Notification, session, systemPreferences, shell, dialog, powerMonitor, desktopCapturer } = require('electron');
 const path = require('path');
 const { spawn, execFile } = require('child_process');
 const fs = require('fs');
@@ -636,13 +636,25 @@ function permissionStatus() {
 }
 handleTrusted('get-permission-status', () => permissionStatus());
 
-handleTrusted('request-microphone-access', () => systemPreferences.askForMediaAccess('microphone'));
+handleTrusted('request-microphone-access', () => {
+  // macOS asks only once; after a No, only System Settings can turn it on.
+  if (systemPreferences.getMediaAccessStatus('microphone') === 'denied') {
+    return shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone');
+  }
+  return systemPreferences.askForMediaAccess('microphone');
+});
 
-handleTrusted('open-screen-recording-settings', () => {
+// macOS lists an app under Screen Recording or Accessibility only after the app
+// has asked once, so ask first: otherwise a new user finds no Cora to switch on.
+handleTrusted('open-screen-recording-settings', async () => {
+  if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') {
+    await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } }).catch(() => {});
+  }
   shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
 });
 
 handleTrusted('open-accessibility-settings', () => {
+  systemPreferences.isTrustedAccessibilityClient(true);
   shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility');
 });
 

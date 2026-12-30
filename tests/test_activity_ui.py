@@ -104,7 +104,7 @@ scenario(async () => {
 @needs_node
 def test_finishing_onboarding_reports_onboarding_completed_with_the_processing_mode(tmp_path):
     run(tmp_path, r'''
-load('usage.js', 'settings.js', 'onboarding.js');
+load('usage.js', 'settings.js', 'model-setup.js', 'onboarding.js');
 run(`saveProcessingControls = async () => {}; closeOnboarding = () => {};`);
 scenario(async () => {
   node('#onboardingProcessing [data-processing="mode"]').value = 'local';

@@ -49,7 +49,7 @@ function renderMeetingRows(){
   const rows = filteredMeetings();
   host.innerHTML = rows.length ? rows.map(meetingRow).join('')
     : store.recordings.length ? '<div class="empty"><strong>No meetings match.</strong>Try clearing a filter.</div>'
-      : '<div class="empty"><strong>No meetings yet.</strong>Start a New note, or Cora offers to record when it notices a call.</div>';
+      : '<div class="empty"><strong>No meetings yet.</strong>Join a call and Cora offers to record it, or click <b>New note</b> to record now. Notes appear here a few minutes after you stop.</div>';
   for(const r of rows.filter(x => x.analysis_stage === 'processing')) refreshProgress(r.id);
 }
 

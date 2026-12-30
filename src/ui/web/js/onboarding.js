@@ -20,6 +20,28 @@ async function showOnboardingStep(index){
   if(step === 'permissions') refreshPermissionStatus();
   if(step === 'meeting-types') loadOnboardingMeetingTypes();
   if(step === 'models') loadOnboardingModels();
+  saveOnboardingProgress();
+}
+
+// Granting Screen Recording can mean restarting Cora in the middle of setup:
+// keep the step and what was typed, so setup continues where it stopped.
+const ONBOARDING_PROGRESS_KEY = 'cora.onboarding';
+function saveOnboardingProgress(){
+  try{
+    localStorage.setItem(ONBOARDING_PROGRESS_KEY, JSON.stringify({
+      step: ONBOARDING_STEPS[onboardingStepIndex],
+      name: $('#onboardingName').value,
+      profession: $('#onboardingProfession').value,
+      meetingTypes: [...onboardingSelectedMeetingTypes],
+      people: onboardingPeople,
+    }));
+  }catch(error){ /* storage may be off: setup starts from the first step */ }
+}
+function savedOnboardingProgress(){
+  try{ return JSON.parse(localStorage.getItem(ONBOARDING_PROGRESS_KEY)) || {}; }catch(error){ return {}; }
+}
+function clearOnboardingProgress(){
+  try{ localStorage.removeItem(ONBOARDING_PROGRESS_KEY); }catch(error){ /* storage may be off */ }
 }
 
 function renderMeetingTypesChecklist(meetingTypes){
@@ -73,6 +95,21 @@ function syncOnboardingLocalModels(){
   $('#onboardingLocalModels').hidden = !local;
   const key = $('#onboardingCloudKey');
   if(key) key.hidden = local;
+  $('#onboardingCloudConsent').hidden = local;
+  syncOnboardingDownloadNote();
+}
+
+// What Finish setup will download, in GB, for the models now selected.
+let onboardingModels = null;
+function syncOnboardingDownloadNote(){
+  const note = $('#onboardingDownloadNote');
+  const pick = (options, id) => (options || []).find(o => o.id === id && !o.already_downloaded);
+  const missing = onboardingModels && onboardingIsLocalMode()
+    ? [pick(onboardingModels.whisper_options, onboardingSelectedWhisperModel), pick(onboardingModels.liquid_options, onboardingSelectedLiquidModel)].filter(Boolean) : [];
+  const gb = missing.reduce((sum, o) => sum + (o.approx_size_gb || 0), 0);
+  note.hidden = !missing.length;
+  note.textContent = missing.length
+    ? `When you finish, Cora downloads its speech and notes models${gb ? ` (about ${Math.max(1, Math.round(gb))} GB)` : ''} from Hugging Face. This happens once, in the background, and you can use Cora meanwhile.` : '';
 }
 
 // The three mode cards drive the (hidden) mode select of the shared controls.
@@ -98,7 +135,7 @@ async function loadOnboardingModels(){
     if(modeField) modeField.hidden = true;
     renderOnboardingModeCards();
     syncOnboardingLocalModels();
-    const res = await api('/api/onboarding/models');
+    const res = onboardingModels = await api('/api/onboarding/models');
     if(!onboardingSelectedWhisperModel) onboardingSelectedWhisperModel = (res.whisper_options || [])[0]?.id;
     if(!onboardingSelectedLiquidModel) onboardingSelectedLiquidModel = res.selected_liquid_model;
     const renderOptions = (containerId, options, selected, groupName) => {
@@ -114,8 +151,9 @@ async function loadOnboardingModels(){
     };
     renderOptions('#onboardingWhisperOptions', res.whisper_options || [], onboardingSelectedWhisperModel, 'whisperModel');
     renderOptions('#onboardingLiquidOptions', res.liquid_options || [], onboardingSelectedLiquidModel, 'liquidModel');
-    $$('#onboardingWhisperOptions input').forEach(input => input.addEventListener('change', () => { onboardingSelectedWhisperModel = input.value; }));
-    $$('#onboardingLiquidOptions input').forEach(input => input.addEventListener('change', () => { onboardingSelectedLiquidModel = input.value; }));
+    $$('#onboardingWhisperOptions input').forEach(input => input.addEventListener('change', () => { onboardingSelectedWhisperModel = input.value; syncOnboardingDownloadNote(); }));
+    $$('#onboardingLiquidOptions input').forEach(input => input.addEventListener('change', () => { onboardingSelectedLiquidModel = input.value; syncOnboardingDownloadNote(); }));
+    syncOnboardingDownloadNote();
   }catch(error){ toast(error.message, true); }
 }
 
@@ -137,7 +175,11 @@ $('#onboardingAddPerson')?.addEventListener('click', async () => {
 async function refreshPermissionStatus(){
   if(!window.electronAPI?.getPermissionStatus) return;
   const status = await window.electronAPI.getPermissionStatus();
-  const paint = (el, value) => { el.textContent = value; el.className = 'stage-pill ' + (value === 'granted' ? 'coached' : 'needs_diarization'); };
+  const paint = (el, value) => { el.textContent = value === 'granted' ? 'On' : 'Off'; el.className = 'stage-pill ' + (value === 'granted' ? 'coached' : 'needs_diarization'); };
+  $('#permMicBtn').hidden = status.microphone === 'granted';
+  $('#permScreenBtn').hidden = status.screen === 'granted';
+  $('#permAccessibilityBtn').hidden = status.accessibility === 'granted';
+  $('#permRestartHint').hidden = status.screen === 'granted' && status.accessibility === 'granted';
   paint($('#permMicStatus'), status.microphone);
   paint($('#permScreenStatus'), status.screen);
   if($('#permAccessibilityStatus')) paint($('#permAccessibilityStatus'), status.accessibility);
@@ -159,8 +201,13 @@ async function openOnboarding(){
     if(status.profession) $('#onboardingProfession').value = status.profession;
     if(status.credentials) syncCredentialsUI('', status.credentials);
   }catch{}
+  const saved = savedOnboardingProgress();
+  if(saved.name) $('#onboardingName').value = saved.name;
+  if(saved.profession) $('#onboardingProfession').value = saved.profession;
+  (saved.meetingTypes || []).forEach(id => onboardingSelectedMeetingTypes.add(id));
+  if(saved.people?.length) onboardingPeople = saved.people;
   renderOnboardingPeopleList();
-  showOnboardingStep(0);
+  showOnboardingStep(Math.max(0, ONBOARDING_STEPS.indexOf(saved.step)));
 }
 
 function closeOnboarding(){
@@ -233,6 +280,10 @@ $('#permMicBtn')?.addEventListener('click', async () => { await window.electronA
 $('#permScreenBtn')?.addEventListener('click', () => window.electronAPI?.openScreenRecordingSettings());
 $('#permAccessibilityBtn')?.addEventListener('click', () => window.electronAPI?.openAccessibilitySettings());
 $('#permRecheckBtn')?.addEventListener('click', refreshPermissionStatus);
+// Coming back from System Settings updates the list without "Check again".
+window.addEventListener('focus', () => {
+  if($('#onboardingOverlay')?.style.display === 'flex' && ONBOARDING_STEPS[onboardingStepIndex] === 'permissions') refreshPermissionStatus();
+});
 
 async function saveSetting(key, value){
   await api('/api/settings', { method: 'POST', body: JSON.stringify({ key, value }) });
@@ -255,6 +306,9 @@ $('#onboardingFinish')?.addEventListener('click', async () => {
     await saveProcessingControls("#onboardingProcessing");
     await api('/api/onboarding/complete', { method: 'POST', body: '{}' });
     track('onboarding_completed', { processing_mode: processingMode });
+    clearOnboardingProgress();
+    // Not awaited to the end: the server downloads in the background and Home shows progress.
+    await downloadMissingModels().catch(error => console.error('Model download did not start:', error));
     // Setup lives in the classic page; the new look is the default once it is done.
     const shell = await api('/api/settings?key=ui_shell').catch(() => ({}));
     if(shell.value === 'v2'){ location.assign('/v2/'); return; }

@@ -77,7 +77,7 @@ const context = vm.createContext({console, setTimeout, Promise, JSON,
   toast: (m, e) => toasts.push(m), api,
   closeCredentialsModal(){}, toggleAuthTypeFields(){}, doTestCredentials(){}, doSaveCredentials(){}, copyText(){},
   loadProcessingControls: async () => {}, loadProviderSettings: async () => {}, fmtBytes: String,
-  window: {electronAPI: {getPermissionStatus: async () => ({microphone: permission, screen:'granted', accessibility:'granted'}),
+  window: {addEventListener() {}, electronAPI: {getPermissionStatus: async () => ({microphone: permission, screen:'granted', accessibility:'granted'}),
                          requestMicrophoneAccess: async () => { permission = 'granted'; }}},
 });
 for(const file of ['usage.js', 'settings.js', 'onboarding.js']){

@@ -176,21 +176,26 @@ it. See [Contributing](#contributing).
 
 ## Install
 
+You need a Mac with Apple Silicon (M1 or later) on macOS 14 or newer. Open **Terminal**, paste this and press Return:
+
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mkdsrt10/cora-ai-meeting-notes/production/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/mkdsrt10/cora-ai-meeting-notes/production/scripts/install.sh | bash -s -- --open
 ```
 
-Downloads the latest release, verifies its SHA-256, and installs the app. No account, no API key needed
-to start. Cora is open source and **not notarized** (that needs a paid Apple Developer ID), so a
-browser-downloaded DMG shows a "can't verify" warning; the script avoids it. Read the short script
-first if you like. Details and the manual DMG route: [docs/INSTALL.md](docs/INSTALL.md).
+It downloads the latest release (about 750 MB), verifies its SHA-256, installs the app and opens it.
+No account or API key needed. Then:
 
-Models are not bundled; first run downloads public ones from Hugging Face
-(`mlx-community/whisper-small-mlx`, `mlx-community/Qwen3-4B-Instruct-2507-4bit`). On first launch macOS
-asks for **Microphone**, **Screen Recording** (to capture the other side of the call; no video is
-recorded) and **Accessibility** (to read who is speaking).
+1. **Follow the setup screens** (about 3 minutes). They explain the three macOS permissions: Microphone,
+   Screen Recording (to hear the other side; no video is recorded) and Accessibility (to notice calls
+   and see who is speaking).
+2. **Let the models download** (about 3 GB, once, in the background). Home shows the progress.
+3. **Join a call.** Cora offers to record it, and the notes appear on Home a few minutes after it ends.
 
-Or build from source:
+Step by step, with fixes for common problems: **[Getting started](docs/GETTING_STARTED.md)**.
+
+Cora is open source and **not notarized** by Apple (that needs a paid Developer ID), so a DMG downloaded in
+a browser shows a "can't verify" warning; the command above avoids it. [Read the script](scripts/install.sh)
+first if you like. Installing the DMG by hand: [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Quickstart (from source)
 
@@ -201,15 +206,9 @@ make setup   # checks the Mac, installs locked Python + Node deps, builds native
 make dev     # launches the app
 ```
 
-The repo can live anywhere — nothing assumes a particular path. On first launch macOS asks for
-**Microphone**, **Screen Recording** (required by ScreenCaptureKit to capture the other side of the
-call — no video is recorded) and **Accessibility** (to read who is speaking in your meeting app).
-See [docs/SETUP.md](docs/SETUP.md) for permissions, troubleshooting and running a second dev
-instance.
-
-Models are not bundled; the first run downloads public ones from Hugging Face
-(`mlx-community/whisper-small-mlx` and `mlx-community/Qwen3-4B-Instruct-2507-4bit`). You can pick
-others in onboarding or point `local_whisper_models` at your own fine-tuned checkpoints.
+Only needed if you want to change Cora; to use it, [install the app](#install). The repo can live anywhere.
+See [docs/SETUP.md](docs/SETUP.md) for permissions, troubleshooting and running a second dev instance. You can
+pick other models in setup or point `local_whisper_models` at your own fine-tuned checkpoints.
 
 | Command | What it does |
 |---|---|

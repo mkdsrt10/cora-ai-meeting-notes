@@ -156,5 +156,6 @@ trap 'rm -rf "$STAGE"' EXIT
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 hdiutil create -quiet -volname "$PRODUCT" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
-shasum -a 256 "$DMG" | tee "$DMG.sha256"
+# File name only, so `shasum -c` works next to a downloaded DMG.
+(cd dist && shasum -a 256 "$(basename "$DMG")") | tee "$DMG.sha256"
 du -sh "$APP" "$DMG"

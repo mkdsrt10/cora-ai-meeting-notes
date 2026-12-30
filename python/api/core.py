@@ -59,7 +59,7 @@ LOCAL_LLM_MODELS = [
     {
         "id": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
         "label": "Qwen3 4B (Recommended for Accuracy)",
-        "approx_size_gb": 2.1,
+        "approx_size_gb": 2.3,
         "tradeoff": "Top accuracy: captures 100% decisions, true action items, and owners. Recommended for 16GB+ Macs."
     },
     {
@@ -168,6 +168,7 @@ def available_models() -> dict[str, Any]:
     whisper_options.append({
         "id": "mlx-community/whisper-small-mlx",
         "label": "Public Whisper (small)",
+        "approx_size_gb": 0.5,
         "already_downloaded": _hf_cache_has("mlx-community/whisper-small-mlx"),
         "tradeoff": "Works out of the box, no personal fine-tuning — good general accuracy.",
     })

@@ -76,7 +76,7 @@ echo "  install : $TARGET"
 [[ $DRY -eq 1 ]] && { echo "  dry run : nothing will be downloaded or changed"; exit 0; }
 
 if pgrep -f "$TARGET/Contents/MacOS/" >/dev/null 2>&1; then
-  die "$APP_NAME is running. Quit it first (a recording may be in progress), then run this again."
+  die "$APP_NAME is running. Click its icon in the menu bar and choose Quit Cora (Cmd-Q only hides it), then run this again."
 fi
 
 # --- download + verify --------------------------------------------------
@@ -85,7 +85,7 @@ mnt="$work/mnt"
 cleanup() { hdiutil detach "$mnt" -quiet 2>/dev/null || true; rm -rf "$work"; }
 trap cleanup EXIT
 
-say "Downloading $DMG (about 650 MB)"
+say "Downloading $DMG (about 750 MB, a few minutes on most connections)"
 progress="-sS"; [[ -t 1 ]] && progress="--progress-bar"   # a bar only in a real terminal; it floods logs otherwise
 curl -fL --proto '=https' --tlsv1.2 "$progress" -o "$work/$DMG" "$BASE/$DMG" || die "download failed: $BASE/$DMG"
 curl -fsSL --proto '=https' --tlsv1.2 -o "$work/$DMG.sha256" "$BASE/$DMG.sha256" \
@@ -114,15 +114,15 @@ say "Installed $APP_NAME $VERSION"
 if [[ ! -x "$TARGET/Contents/Resources/ffmpeg/bin/ffmpeg" ]] && ! command -v ffmpeg >/dev/null 2>&1; then
   warn "this release predates bundled ffmpeg; install it with:  brew install ffmpeg"
 fi
+if [[ $OPEN -eq 1 ]]; then FIRST="Cora is opening now."; else FIRST="Open $APP_NAME from $DEST."; fi
 cat <<EOF
 
 Next:
-  1. Open the app (it will not show the "can't verify" warning).
-  2. Allow Microphone, Screen Recording (to hear the other side of calls; no video is recorded)
-     and Accessibility (live speaker names) when asked. Updates keep these grants.
-  3. Meetings in Chrome/Brave/Edge/Arc: turn on View > Developer > Allow JavaScript from
-     Apple Events, and allow Cora when macOS asks to control the browser. This is how Cora
-     reads participant names in Google Meet, Zoom web and Slack huddles.
+  1. $FIRST
+  2. Follow the setup screens (about 3 minutes). They explain each macOS permission.
+  3. Join a call. Cora offers to record it.
+
+Step-by-step guide: https://github.com/$REPO/blob/production/docs/GETTING_STARTED.md
 
 EOF
 if [[ $OPEN -eq 1 ]]; then open "$TARGET"; fi

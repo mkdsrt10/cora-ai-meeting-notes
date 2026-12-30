@@ -19,6 +19,7 @@ function setupNotice(host){
     if(status.complete === false){ setupNotice($('#page')); return; }
   }catch(error){ console.error('Onboarding status check failed:', error); }
   watchRecordingState();
+  refreshModelNotice();  // model-notice.js: first-run model download
   await Promise.all([loadTeamReceiver(), refreshAll()]);
   // A deep link (#page=meeting&id=…) opens that page; Home otherwise.
   const link = new URLSearchParams(String(location.hash || '').replace(/^#/, ''));

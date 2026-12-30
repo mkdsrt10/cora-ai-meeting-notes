@@ -16,6 +16,24 @@ async function checkModelsOnStartup(){
   }catch(error){ console.error('Model status check failed:', error); }
 }
 
+// The on-device models the saved processing choice needs and this Mac does not
+// have yet: [{ id, kind }]. Empty for Cloud and under enterprise lockdown.
+async function missingModels(){
+  const [status, processing] = await Promise.all([api('/api/models/status'), api('/api/processing')]);
+  if(status.whisper?.lockdown) return [];
+  const pref = processing.preferences || {};
+  const missing = [];
+  if(status.whisper?.engine === 'local' && !status.whisper.ready) missing.push({ id: status.whisper.model_id, kind: 'speech' });
+  if(pref.provider === 'local_mlx' && !pref.model && status.liquid && !status.liquid.ready) missing.push({ id: status.liquid.model_id, kind: 'notes' });
+  return missing.filter(m => /^[^/~.][^/]*\/[^/]+$/.test(m.id || ''));  // Hugging Face ids only, never a local path
+}
+
+async function downloadMissingModels(){
+  const missing = await missingModels();
+  for(const { id } of missing) await api('/api/models/download', { method: 'POST', body: JSON.stringify({ id }) });
+  return missing;
+}
+
 async function openModelSetupModal(status){
   const modal = $('#modelSetupModal');
   if(!modal) return;

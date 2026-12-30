@@ -1,9 +1,12 @@
 # Installing Cora AI Meeting Notes
 
+New here? [Getting started](GETTING_STARTED.md) covers install, setup and your first meeting.
+This page has the details: the manual DMG route, checksums, uninstalling and building.
+
 ## Requirements
 
 - A Mac with Apple Silicon (M1 or later), macOS 14 Sonoma or newer
-- ~2 GB free for the app, plus ~1–3 GB for models downloaded on first use
+- ~2 GB free for the app, plus ~3 GB for models downloaded on first use
 
 Nothing else: the app bundles its own Python runtime and ffmpeg.
 
@@ -12,13 +15,13 @@ Nothing else: the app bundles its own Python runtime and ffmpeg.
 Paste this in Terminal:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mkdsrt10/cora-ai-meeting-notes/production/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/mkdsrt10/cora-ai-meeting-notes/production/scripts/install.sh | bash -s -- --open
 ```
 
 It downloads the latest release over HTTPS, checks it against the release's published SHA-256, copies
-the app into `/Applications` (or `~/Applications` if that isn't writable) and finishes. No `sudo`, and it
+the app into `/Applications` (or `~/Applications` if that isn't writable) and opens it. No `sudo`, and it
 never runs anything from the download. The script is short, so [read it first](../scripts/install.sh) if
-you like. Options: `--version v0.2.2`, `--dir PATH`, `--open`, `--dry-run`. Running it again updates the
+you like. Options: `--version v1.0.2`, `--dir PATH`, `--open`, `--dry-run`. Running it again updates the
 app in place; your recordings and settings are kept.
 
 > ### Why isn't Cora "verified" by Apple?
@@ -48,29 +51,12 @@ Without them, recordings still work and speaker turns are kept, but names show a
 recording's detail page tells you if this is what went wrong. Safari and the native Zoom/Teams/Slack
 apps use Accessibility only.
 
-## Team builds
-
-`./scripts/build-app.sh --team` builds the same app with the mode recommended for each Mac as the
-default on new installs (`"default_processing_mode": "recommended"`, i.e. `processing.recommend`:
-Local · Thorough at 24 GB+, Local · Light at 16 to 23 GB, Cloud under 16 GB or on Intel); only a
-user who picks Cloud pastes the Gemini key. Existing installs keep their `config.json`. Release signing needs a one-time `./scripts/signing-setup.sh` on the build machine;
-back up `~/.cora-signing` (losing it means everyone re-grants permissions once).
-
-A team build must carry the beta receiver, or its testers never show up in the usage data. The
-script takes `CORA_BETA_RECEIVER_URL` and `CORA_BETA_TOKEN` from the shell, else from
-`~/.cora-signing/beta-receiver.env` (`KEY=value` lines, `chmod 600`, never committed), and stops
-before building if either is missing. `--team --no-telemetry` builds a local `--team` copy that never
-sends; never publish one.
-
-**Never publish a `--team` build on GitHub.** The release page, the install script and in-app updates
-are public, and a team build shares usage and recordings by default. Publish the build made by plain
-`./scripts/build-app.sh`, which carries no receiver.
-
 ## Install the DMG by hand
 
 1. Download `Cora-AI-Meeting-Notes-<version>-arm64.dmg` from the
    [latest release](https://github.com/mkdsrt10/cora-ai-meeting-notes/releases/latest).
-   Optionally verify it: `shasum -a 256 -c Cora-AI-Meeting-Notes-<version>-arm64.dmg.sha256`.
+   Optionally verify it: download the `.sha256` file too and compare it with
+   `shasum -a 256 Cora-AI-Meeting-Notes-<version>-arm64.dmg`.
 2. Open the DMG and drag **Cora AI Meeting Notes** into **Applications**.
 3. **First launch.** Because of the above, macOS refuses to open it the normal way. Either:
    - open **System Settings → Privacy & Security**, scroll to the message about Cora being blocked,
@@ -80,7 +66,7 @@ are public, and a team build shares usage and recordings by default. Publish the
    recorded) and **Accessibility** (live speaker names) when asked. See [SETUP.md](SETUP.md) if a prompt
    doesn't appear.
 
-The first transcription downloads the speech model (`mlx-community/whisper-small-mlx` by default) and
+Finishing setup downloads the speech model (`mlx-community/whisper-small-mlx` by default) and
 the notes model (`mlx-community/Qwen3-4B-Instruct-2507-4bit`) from Hugging Face. After that, everything
 runs offline.
 
@@ -99,3 +85,23 @@ To uninstall, delete the app; delete the data folder too if you want your meetin
 make setup
 make app      # -> dist/Cora-AI-Meeting-Notes-<version>-arm64.dmg
 ```
+
+# For maintainers
+
+## Team builds
+
+`./scripts/build-app.sh --team` builds the same app with the mode recommended for each Mac as the
+default on new installs (`"default_processing_mode": "recommended"`, i.e. `processing.recommend`:
+Local · Thorough at 24 GB+, Local · Light at 16 to 23 GB, Cloud under 16 GB or on Intel); only a
+user who picks Cloud pastes the Gemini key. Existing installs keep their `config.json`. Release signing needs a one-time `./scripts/signing-setup.sh` on the build machine;
+back up `~/.cora-signing` (losing it means everyone re-grants permissions once).
+
+A team build must carry the beta receiver, or its testers never show up in the usage data. The
+script takes `CORA_BETA_RECEIVER_URL` and `CORA_BETA_TOKEN` from the shell, else from
+`~/.cora-signing/beta-receiver.env` (`KEY=value` lines, `chmod 600`, never committed), and stops
+before building if either is missing. `--team --no-telemetry` builds a local `--team` copy that never
+sends; never publish one.
+
+**Never publish a `--team` build on GitHub.** The release page, the install script and in-app updates
+are public, and a team build shares usage and recordings by default. Publish the build made by plain
+`./scripts/build-app.sh`, which carries no receiver.

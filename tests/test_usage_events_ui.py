@@ -48,7 +48,7 @@ const context = vm.createContext({
   $: node, $$: () => [], esc: v => String(v ?? ''), fmtDuration: () => '', fmtDate: () => '', fmtBytes: String,
   toast: (m, e) => toasts.push([m, !!e]), api, confirm: () => true, copyText: async () => {},
   PENDING_STAGES: new Set(['recording', 'processing', 'paused']),
-  document: {body: {contains: () => true}}, window: {},
+  document: {body: {contains: () => true}}, window: {addEventListener() {}},
   closeCredentialsModal(){}, toggleAuthTypeFields(){}, doTestCredentials(){}, doSaveCredentials(){},
   loadProcessingControls: async () => {}, loadProviderSettings: async () => {}, triggerStopRecording(){},
 });
