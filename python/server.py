@@ -6,10 +6,11 @@ This module fixes up the process environment and starts the server.
 """
 from __future__ import annotations
 
+import http.server
 import os
 import signal
+import socketserver
 import sys
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 # A macOS app launched normally (Dock, Finder double-click, LaunchServices —
@@ -33,6 +34,18 @@ import paths  # noqa: E402
 from api.auth import LOOPBACK_HOSTS, init_api_token  # noqa: E402
 from api.core import STATIC  # noqa: E402
 from api.http import Handler  # noqa: E402,F401  (re-exported for tests/tools)
+
+
+class ThreadingHTTPServer(http.server.ThreadingHTTPServer):
+    """The standard server without its reverse DNS lookup of the bind address.
+
+    HTTPServer.server_bind calls socket.getfqdn() for a name nothing here uses;
+    on a machine with slow DNS that holds up the start by half a minute.
+    """
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def main() -> None:

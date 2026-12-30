@@ -12,16 +12,18 @@ disk and never opened. See receiver/README.md for deployment."""
 import argparse
 import hashlib
 import hmac
+import http.server
 import json
 import os
 import re
 import shutil
+import socketserver
 import sys
 import threading
 import time
 import traceback
 from datetime import datetime, timezone
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 DEFAULT_CONFIG = {
@@ -274,6 +276,18 @@ class Handler(BaseHTTPRequestHandler):
             raise
         self.fields["size"] = length
         self.send_json({"stored": f"{install}/{recording}"}, 201)
+
+
+class ThreadingHTTPServer(http.server.ThreadingHTTPServer):
+    """The standard server without its reverse DNS lookup of the bind address.
+
+    HTTPServer.server_bind calls socket.getfqdn() for a name nothing here uses;
+    on a machine with slow DNS that holds up the start by half a minute.
+    """
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def main(argv=None):

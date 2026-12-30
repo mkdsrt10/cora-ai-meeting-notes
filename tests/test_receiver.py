@@ -42,6 +42,7 @@ def receiver(tmp_path):
             break
         except OSError:
             if proc.poll() is not None or time.monotonic() > deadline:
+                proc.kill()  # or communicate() waits forever on a server that is only slow
                 raise RuntimeError(proc.communicate()[1].decode()) from None
             time.sleep(0.05)
     yield type("Receiver", (), {"root": root, "port": port})
@@ -67,6 +68,20 @@ def request_log(rx):
 
 DEFAULT_CONFIG = {"telemetry_enabled": True, "capture_sample_rate": 0.25,
                   "capture_max_minutes": 60, "min_app_version": None}
+
+
+def test_binding_does_no_dns_lookup(monkeypatch):
+    """The lookup held up every start by ~35 s on GitHub's macOS runner."""
+    import importlib.util
+    import server
+    spec = importlib.util.spec_from_file_location("receiver_module", RECEIVER)
+    receiver_module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(receiver_module)
+    monkeypatch.setattr(socket, "getfqdn", lambda *a: pytest.fail("looked up a hostname"))
+    for module in (server, receiver_module):
+        httpd = module.ThreadingHTTPServer(("127.0.0.1", 0), None)
+        assert httpd.server_port == httpd.server_address[1]
+        httpd.server_close()
 
 
 def test_config_without_a_file_serves_the_defaults_without_a_token(receiver):
