@@ -60,8 +60,11 @@ A team build must carry the beta receiver, or its testers never show up in the u
 script takes `CORA_BETA_RECEIVER_URL` and `CORA_BETA_TOKEN` from the shell, else from
 `~/.cora-signing/beta-receiver.env` (`KEY=value` lines, `chmod 600`, never committed), and stops
 before building if either is missing. `--team --no-telemetry` builds a local `--team` copy that never
-sends; never publish one. Teammates install the published release (`docs/TEAM_SETUP.md` step 1),
-never a build of their own.
+sends; never publish one.
+
+**Never publish a `--team` build on GitHub.** The release page, the install script and in-app updates
+are public, and a team build shares usage and recordings by default. Publish the build made by plain
+`./scripts/build-app.sh`, which carries no receiver.
 
 ## Install the DMG by hand
 

@@ -111,3 +111,11 @@ function installActivityTracking(target){
   setInterval(() => activeMinuteTick(), ACTIVE_WINDOW_MS);
 }
 if(typeof addEventListener === 'function' && typeof document !== 'undefined' && typeof document.hasFocus === 'function') installActivityTracking(globalThis);
+
+// Whether this build carries the Cora team's receiver. Public builds do not:
+// nothing can be sent, so ratings, the share toggle and the survey stay hidden.
+let teamReceiver = true;
+async function loadTeamReceiver(){
+  try{ teamReceiver = (await api('/api/beta/status')).has_receiver !== false; }catch{}
+  return teamReceiver;
+}

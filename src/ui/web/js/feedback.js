@@ -56,7 +56,7 @@ function resetFeedbackForm(){
 function showFeedbackFor(record){
   const ready = !!record?.id && !PENDING_STAGES.has(record.analysis_stage);
   feedbackState.recordingId = ready ? record.id : null;
-  $('#feedbackWidget').hidden = !ready;
+  $('#feedbackWidget').hidden = !ready || !teamReceiver;
   if(ready) resetFeedbackForm();
 }
 
@@ -135,3 +135,6 @@ $('#settingsFeedbackSend')?.addEventListener('click', async () => {
   }
 });
 if($('#settingsFeedbackSend')) renderGeneralFeedback();
+
+// A public build has nobody to send a rating to.
+loadTeamReceiver().then(has => { if(!has) $('#feedbackWidget').hidden = true; });

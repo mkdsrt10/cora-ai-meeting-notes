@@ -36,7 +36,7 @@ defineSettingsPanel('help', {
       <div class="row-set"><div><strong>Vote on ideas</strong><small>Open feature requests, most 👍 first.</small></div>${githubLink('ideas', 'See ideas', 'open_github')}</div>
       <div class="row-set"><div><strong>Report a bug</strong><small>What happened, what you expected, your Cora and macOS version.</small></div>${githubLink('bug', 'Report a bug', 'report_bug')}</div>
       <div class="row-set"><div><strong>Star Cora on GitHub</strong><small>Helps other people find it.</small></div>${githubLink('star', '★ Star on GitHub', 'open_github')}</div>
-      <p class="muted">GitHub issues are public: never paste meeting transcripts, notes, customer names or screenshots of them. For something private, use Send feedback under Beta.</p>`;
+      <p class="muted">GitHub issues are public: never paste meeting transcripts, notes, customer names or screenshots of them.${teamReceiver ? ' For something private, use Send feedback under Beta.' : ''}</p>`;
   },
 });
 

@@ -69,7 +69,7 @@ function footerRow(){
 }
 
 function feedbackWidget(r){
-  if(PENDING.has(r.analysis_stage)) return '';
+  if(PENDING.has(r.analysis_stage) || !teamReceiver) return '';
   return `<div class="block feedback" id="feedback"><div class="bt">How were these notes?</div>
     <div class="seg" role="group" aria-label="What you are rating">${[['recording', 'Recording'], ['notes', 'Notes'], ['overall', 'Overall']].map(([v, l]) => `<button type="button" data-fb-target="${v}" aria-pressed="${v === 'notes'}" class="${v === 'notes' ? 'on' : ''}">${l}</button>`).join('')}</div>
     <button type="button" class="btn sm" data-fb-rating="up" aria-pressed="false" aria-label="Thumbs up">👍</button>

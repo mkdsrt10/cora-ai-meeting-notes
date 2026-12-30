@@ -31,7 +31,7 @@ async function loadBetaSettings(){
 // What the sender can actually do, under the toggle: a switched-on toggle in a
 // build with no receiver used to look like sharing while nothing ever left the Mac.
 const SHARE_OFF_TEXT = {
-  no_receiver: "This copy of Cora can't share with the Cora team: it was built without the team's receiver. Update to the latest version, or reinstall from the team setup page.",
+  no_receiver: "This copy of Cora can't share with the Cora team: it was built without the team's receiver.",
   lockdown: 'Sharing is off: enterprise lockdown is on.',
 };
 
@@ -49,7 +49,12 @@ async function loadShareStatus(){
   const el = $('#settingsShareStatus');
   if(!el) return;
   let text = '';
-  try{ text = shareStatusText(await api('/api/beta/status')); }catch{}
+  try{
+    const status = await api('/api/beta/status');
+    $('#betaSharing').hidden = status.has_receiver === false;
+    $('#betaPublicNote').hidden = status.has_receiver !== false;
+    text = shareStatusText(status);
+  }catch{}
   el.textContent = text;
   el.hidden = !text;
 }

@@ -169,3 +169,14 @@ test('every Settings panel renders, and saves through the classic APIs', async (
   const post = p.posts().find((c) => c.url === '/api/surfaces/action');
   assert.deepEqual([post.body.plugin_id, post.body.values], ['p-one', { usage_instructions: 'One line per task' }]);
 });
+
+test('a public build offers no sharing, feedback or rating, and says nothing is sent', async () => {
+  const p = await open({ '/api/beta/status': { sharing_off_reason: 'switched_off', has_receiver: false } });
+  await p.run('go("settings", { panel: "beta" })');
+  assert.match(text(p.$('#settingsPanel')), /sends nothing to the Cora team/);
+  for (const gone of ['#setShare', '#setBetaName', '[data-show-shared]', '#setFeedback', '[data-send-general]']) assert.equal(p.$(gone), null, gone);
+  assert.ok(p.$('#setDays') && p.$('#setCap'), 'audio retention stays');
+  assert.equal(p.run('feedbackWidget({ analysis_stage: "ready" })'), '');
+  await p.run('go("settings", { panel: "help" })');
+  assert.doesNotMatch(text(p.$('#settingsPanel')), /Send feedback under Beta/);
+});

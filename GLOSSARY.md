@@ -90,7 +90,7 @@ Domain terms for Cora. Code, docs and reviews use these names. Architecture voca
 
 **Usage event**: one metadata-only record of one thing that happened in an Install (a Recording stopped, processing finished, a setting changed, a rating given). Carries counts, durations, versions, models and error codes, never titles, names, transcripts or note text. Sent to the Cora team during the beta.
 
-**Team build**: the build of Cora given to the Sutra team during the beta, published as a GitHub release and installed with the setup command or the in-app update. It carries the Beta receiver, so its Installs share by default. A copy built from source is not a Team build, whatever it says about itself. _Avoid_: beta build, internal build.
+**Team build**: the build of Cora given to the Sutra team during the beta, never published on GitHub. It carries the Beta receiver, so its Installs share by default. A copy built from source is not a Team build, whatever it says about itself. _Avoid_: beta build, internal build.
 
 **Beta receiver**: the Cora team's server that Usage events, Feedback and Captured Recordings are sent to during the beta. A Team build carries its address and access token; without them an Install records Usage events but can never send them. _Avoid_: telemetry server, backend.
 

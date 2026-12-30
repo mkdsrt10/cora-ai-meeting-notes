@@ -35,7 +35,7 @@ const api = async (path, opts) => {
 const keys = [];
 const window = { addEventListener: (e, cb) => { if(e === 'keydown') keys.push(cb); } };
 const context = vm.createContext({ console, setTimeout, Promise, JSON, $: node, window, api,
-  track: (name, payload) => events.push([name, payload]) });
+  track: (name, payload) => events.push([name, payload]), teamReceiver: true });
 vm.runInContext(fs.readFileSync(ROOT+'/src/ui/web/js/tour.js', 'utf8'), context);
 const click = async (sel) => { listeners.get(sel+':click')(); await tick(); };
 const key = async (k) => { for(const cb of keys) cb({ key: k, preventDefault(){} }); await tick(); };
@@ -130,3 +130,18 @@ def test_every_slide_image_ships():
     assert len(images) == 4
     for image in images:
         assert (ROOT / 'src/ui/web' / image.lstrip('/')).is_file(), image
+
+
+@needs_node
+def test_a_public_build_skips_the_beta_slide_and_never_mentions_rating(tmp_path):
+    run_node(tmp_path, r'''
+run(async () => {
+  context.teamReceiver = false;
+  await context.maybeShowTour();
+  assert.equal(node('#tourStep').textContent, '1 of 3');
+  await click('#tourNext');
+  await click('#tourNext');
+  assert.doesNotMatch(node('#tourBody').textContent, /Rate/);
+  assert.equal(node('#tourNext').textContent, 'Done');
+});
+''')

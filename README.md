@@ -279,6 +279,8 @@ local trace store.
 - Transcription, diarization, and note structuring run locally by default (`local_meeting_pipeline.py`).
 - Voice reference clips used for local speaker recognition live in the data directory's `people/`
   folder — they never leave your machine.
+- The published app sends **no usage data, ratings or recordings** to the Cora team. Beta builds are
+  covered by [docs/BETA_POLICY.md](docs/BETA_POLICY.md).
 - Langfuse tracing is **off** unless you supply your own project keys and enable it.
 - An installed plugin can add its own network calls (see [Plugins](#plugins)) — none
   are enabled by default.

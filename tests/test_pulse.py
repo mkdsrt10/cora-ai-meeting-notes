@@ -30,6 +30,8 @@ def fresh(monkeypatch):
         conn.execute("DELETE FROM settings WHERE key IN ('whats_new_seen', 'csat_last_asked', 'csat_never')")
         conn.commit()
     monkeypatch.setattr(pulse, "app_version", lambda: "1.0.0")
+    monkeypatch.setenv("CORA_BETA_RECEIVER_URL", "http://127.0.0.1:9")   # a Team build
+    monkeypatch.setenv("CORA_BETA_TOKEN", "t")
 
 
 def call(port, method, path, body=None):
@@ -136,3 +138,11 @@ def test_the_new_look_and_where_to_switch_back_lead_the_1_0_1_notes(port, monkey
     db.set_setting("whats_new_seen", "1.0.0")
     first = call(port, "GET", "/api/pulse")[1]["whats_new"]["items"][0]
     assert "new look" in first and "Back to the classic look" in first
+
+
+def test_a_public_build_never_shows_the_survey(port, monkeypatch):
+    monkeypatch.delenv("CORA_BETA_RECEIVER_URL")
+    monkeypatch.delenv("CORA_BETA_TOKEN")
+    processed(3)
+    assert call(port, "GET", "/api/pulse")[1]["csat_due"] is False
+    assert call(port, "GET", "/api/beta/status")[1]["has_receiver"] is False

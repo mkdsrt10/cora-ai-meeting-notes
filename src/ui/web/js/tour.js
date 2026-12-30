@@ -36,7 +36,17 @@ function renderTourSlide(){
   $('#tourDots').innerHTML = TOUR_SLIDES.map((_, i) => `<span class="tour-dot${i === tourIndex ? ' active' : ''}"></span>`).join('');
 }
 
+// A public build has no Cora team on the other end: no rating, no beta slide.
+function dropTeamSlides(){
+  if(teamReceiver) return;
+  const beta = TOUR_SLIDES.findIndex(s => s.img === '/tour/beta-settings.png');
+  if(beta >= 0) TOUR_SLIDES.splice(beta, 1);
+  const notes = TOUR_SLIDES.find(s => s.img === '/tour/notes.png');
+  notes.body = notes.body.replace('Rate the notes or Export them', 'Export them');
+}
+
 function openTour(){
+  dropTeamSlides();
   tourIndex = 0;
   tourOpen = true;
   renderTourSlide();

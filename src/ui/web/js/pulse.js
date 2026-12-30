@@ -43,9 +43,9 @@ function pulseCard(inner, label){
 
 function showWhatsNew(entry, after){
   const card = pulseCard(`<h3>${esc(entry.title)}</h3><ul>${entry.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>
-    <div class="pulse-row"><span class="pulse-muted">Was this helpful?</span>
+    <div class="pulse-row">${typeof teamReceiver !== 'undefined' && !teamReceiver ? '' : `<span class="pulse-muted">Was this helpful?</span>
       <button type="button" class="pulse-b" data-pulse-helpful="up" aria-label="Helpful">👍</button>
-      <button type="button" class="pulse-b" data-pulse-helpful="down" aria-label="Not helpful">👎</button>
+      <button type="button" class="pulse-b" data-pulse-helpful="down" aria-label="Not helpful">👎</button>`}
       <span style="flex:1"></span><button type="button" class="pulse-b pulse-pri" data-pulse-close>Got it</button></div>`, entry.title);
   const done = helpful => {
     closePulse();

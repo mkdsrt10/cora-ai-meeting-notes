@@ -59,6 +59,7 @@ const context = vm.createContext({
   $: q => node(q), $$: q => groups[q] || [], esc: v => String(v ?? ''), api,
   toast: (m, e) => toasts.push([m, !!e]),
   PENDING_STAGES: new Set(['recording', 'processing', 'paused']), window: {},
+  teamReceiver: true, loadTeamReceiver: async () => context.teamReceiver,  // js/usage.js
 });
 vm.runInContext(fs.readFileSync(ROOT+'/src/ui/web/js/feedback.js', 'utf8'), context);
 const run = code => vm.runInContext(code, context);
@@ -269,4 +270,13 @@ scenario(async () => {
   await fire('#settingsFeedbackSend');
   assert.equal(posted()[0].rating, null);
 });
+''')
+
+
+@needs_node
+def test_a_public_build_never_asks_for_a_rating(tmp_path):
+    run_node(tmp_path, r'''
+run(`teamReceiver = false`);
+open({id: 'rec-1', analysis_stage: 'complete'});
+assert.equal(node('#feedbackWidget').hidden, true);
 ''')

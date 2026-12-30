@@ -50,7 +50,6 @@ elif [[ $TEAM -eq 1 ]]; then
 error: a Team build needs the beta receiver: $PROBLEM.
        Set CORA_BETA_RECEIVER_URL and CORA_BETA_TOKEN, or put them in
        $BETA_ENV_FILE (KEY=value lines, chmod 600).
-       Teammates install the published release (docs/TEAM_SETUP.md step 1); they never build their own.
        For a local copy that must not send, pass --team --no-telemetry.
 MSG
     exit 1
@@ -137,6 +136,7 @@ if [[ $NO_TELEMETRY -eq 1 ]]; then
   printf '\033[33mwarning:\033[0m --no-telemetry: this --team copy never sends. Do not publish it.\n' >&2
 elif [[ $TEAM -eq 1 ]]; then
   echo "beta receiver: stamped"
+  printf '\033[33mwarning:\033[0m this team build shares usage and recordings by default. Never publish it on GitHub.\n' >&2
 fi
 
 say "Signing"

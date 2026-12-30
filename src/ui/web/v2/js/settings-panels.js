@@ -134,7 +134,8 @@ defineSettingsPanel('beta', { title: 'Beta', async render(host){
   const [share, name, days, cap, status] = await Promise.all(['share_usage', 'beta_display_name', 'audio_retention_days', 'audio_cap_mb'].map(k => api(`/api/settings?key=${k}`).then(r => r.value)).concat(api('/api/beta/status').catch(() => null)));
   const statusText = !status ? '' : status.sharing_off_reason === 'no_receiver' ? 'This copy of Cora can’t share with the Cora team: it was built without the team’s receiver.'
     : status.sharing_off_reason === 'lockdown' ? 'Sharing is off: enterprise lockdown is on.' : status.last_error ? `Last send failed: ${status.last_error}` : status.last_flush_at ? `Last sent ${new Date(status.last_flush_at).toLocaleString()}.` : '';
-  host.innerHTML = `${head('Beta', 'Help the Cora team improve the beta. What is sent, where and how to stop: docs/BETA_POLICY.md.')}
+  const sharing = status?.has_receiver === false ? head('Beta', 'This copy of Cora sends nothing to the Cora team: no usage data, no ratings and no recordings.')
+    : `${head('Beta', 'Help the Cora team improve the beta. What is sent, where and how to stop: docs/BETA_POLICY.md.')}
     ${toggleRow('setShare', 'Share usage and sample recordings with the Cora team', 'Usage events, every Recording you rate, and about one in four Recordings under an hour.', share === true)}
     ${statusText ? `<p class="muted" id="shareStatus">${esc(statusText)}</p>` : ''}
     <div class="field"><label for="setBetaName">Your name for the Cora team</label><input id="setBetaName" maxlength="100" value="${esc(name || '')}" placeholder="Optional"></div>
@@ -142,7 +143,8 @@ defineSettingsPanel('beta', { title: 'Beta', async render(host){
     <h3 class="sec">Send feedback</h3><p class="muted">Anything not tied to one meeting. Please don't include customer names.</p>
     <div class="rec-actions"><button type="button" class="btn sm" data-general-rating="up" aria-pressed="false" aria-label="Thumbs up">👍</button><button type="button" class="btn sm" data-general-rating="down" aria-pressed="false" aria-label="Thumbs down">👎</button></div>
     <div class="field"><label class="sr-only" for="setFeedback">Message</label><textarea id="setFeedback" maxlength="500" rows="3" placeholder="Your message to the Cora team"></textarea></div>
-    <button class="btn" type="button" data-send-general>Send</button>
+    <button class="btn" type="button" data-send-general>Send</button>`;
+  host.innerHTML = `${sharing}
     <h3 class="sec">Audio on this Mac</h3><p class="muted">Older audio is removed first; transcripts and notes are kept.</p>
     <div class="field"><label for="setDays">Keep audio for (days)</label><input type="number" id="setDays" min="1" step="1" value="${esc(days ?? '')}" data-number-setting="audio_retention_days"></div>
     <div class="field"><label for="setCap">Keep at most (MB of audio)</label><input type="number" id="setCap" min="50" step="50" value="${esc(cap ?? '')}" data-number-setting="audio_cap_mb"></div>`;

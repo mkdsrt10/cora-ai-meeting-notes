@@ -210,6 +210,13 @@ def seed_display_name() -> None:
     db.set_setting("beta_display_name_seeded", True)
 
 
+def has_receiver() -> bool:
+    """Whether this build carries the Cora team's receiver (Team builds only).
+    Without one nothing can ever be sent, so the UI must not offer to send."""
+    return bool(os.environ.get("CORA_BETA_RECEIVER_URL", "").strip()
+                and os.environ.get("CORA_BETA_TOKEN", "").strip())
+
+
 def sharing_off_reason() -> str | None:
     """Why the sender may deliver nothing, or None when it may:
     "lockdown" (enterprise lockdown), "switched_off" (the Settings toggle), or
@@ -220,8 +227,7 @@ def sharing_off_reason() -> str | None:
         return "lockdown"
     if not share_usage():
         return "switched_off"
-    if not (os.environ.get("CORA_BETA_RECEIVER_URL", "").strip()
-            and os.environ.get("CORA_BETA_TOKEN", "").strip()):
+    if not has_receiver():
         return "no_receiver"
     return None
 

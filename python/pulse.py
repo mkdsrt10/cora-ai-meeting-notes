@@ -7,7 +7,8 @@ this module), the first time the app opens after an update. A new install
 
 CSAT ("How satisfied are you with Cora?", 1-5 plus an optional comment): only
 after CSAT_MIN_MEETINGS processed meetings, at most once every CSAT_EVERY_DAYS,
-never again after "Don't ask again". Not while recording (the UI checks).
+never again after "Don't ask again". Not while recording (the UI checks), and
+never in a build without the team's receiver (public builds).
 
 State lives in settings: whats_new_seen, csat_last_asked, csat_never. Answers
 are Usage events (whats_new, csat): sent like every other event, so the share
@@ -96,7 +97,7 @@ def state() -> dict[str, Any]:
 
 
 def csat_due(meetings: int | None = None) -> bool:
-    if db.get_setting("csat_never"):
+    if not usage_events.has_receiver() or db.get_setting("csat_never"):  # no receiver: nobody would get the answer
         return False
     if (processed_meetings() if meetings is None else meetings) < CSAT_MIN_MEETINGS:
         return False

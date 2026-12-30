@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.2 — unreleased
+
+- The published app is a public build: it sends no usage data, ratings or recordings to the Cora team.
+- Simpler Settings › Beta page and a shorter first-run tour: beta-only controls (sharing, ratings, "Send feedback", the satisfaction survey) appear only in beta builds.
+
 ## 1.0.1 — 2026-11-26
 
 - **The new look is now the default.** Cora opens in it after updating (and after setup on a new install). Anyone who chose the classic look keeps it; to go back: Settings › Appearance › Back to the classic look.

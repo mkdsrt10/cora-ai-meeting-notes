@@ -172,7 +172,6 @@ run(async () => {
   assert.equal(node('#settingsShareUsage').checked, true);
   assert.equal(node('#settingsShareStatus').hidden, false);
   assert.match(node('#settingsShareStatus').textContent, /built without the team's receiver/);
-  assert.match(node('#settingsShareStatus').textContent, /Update to the latest version/);
 
   betaStatus = {sharing_enabled: false, sharing_off_reason: 'lockdown', unsent_events: 0, last_flush_at: null, last_error: null};
   await fire('nav:profile'); await showBeta();
@@ -272,3 +271,26 @@ run(async () => {
   assert.equal(node('#settingsBetaName').value, 'Sam');
 });
 ''')
+
+
+@needs_node
+def test_a_public_build_hides_sharing_and_says_nothing_is_sent(tmp_path):
+    run_node(tmp_path, r'''
+run(async () => {
+  await showBeta();
+  assert.equal(node('#betaSharing').hidden, false);
+  assert.equal(node('#betaPublicNote').hidden, true);
+  betaStatus = {...betaStatus, has_receiver: false, sharing_enabled: false, sharing_off_reason: 'switched_off'};
+  await showBeta();
+  assert.equal(node('#betaSharing').hidden, true);
+  assert.equal(node('#betaPublicNote').hidden, false);
+});
+''')
+
+
+def test_only_the_audio_and_github_settings_stay_outside_the_sharing_block():
+    section = beta_section()
+    block = section[section.index('id="betaSharing"'):section.index('Ideas and bugs on GitHub')]
+    for sharing_only in ('settingsShareUsage', 'settingsBetaName', 'settingsShowShared', 'settingsFeedbackSend'):
+        assert sharing_only in block
+    assert 'settingsAudioRetentionDays' not in block

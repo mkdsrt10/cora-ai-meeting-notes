@@ -1,7 +1,8 @@
 # Cora beta: what is shared
 
-Last updated: 2026-11-13. This policy applies to the **internal beta only** (team builds of Cora
-0.4.0 and later). It will be rewritten before anyone outside the team gets a build.
+Last updated: 2026-12-30. This policy applies to **team builds only**: internal beta builds that
+carry the Cora team's receiver. Published versions 0.4.0 to 1.0.1 were team builds. From
+1.0.2 the published app is a public build: it has no receiver and sends none of what is described here.
 
 During the beta Cora sends usage data and some full recordings to the Cora team to check accuracy.
 This page says exactly what, where it goes, who sees it, and how to stop it.
