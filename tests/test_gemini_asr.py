@@ -58,7 +58,7 @@ class FakeClient:
 
 def clip(tmp_path):
     p = tmp_path / "c.flac"
-    subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=3", "-ac", "1", str(p)], check=True)
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=3", "-ac", "1", str(p)], check=True)
     return p
 
 
